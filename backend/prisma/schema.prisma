@@ -1,0 +1,442 @@
+// Prisma Schema for Humans Application
+// Phase 2: Database Architecture & Normalized Relational Schema
+// Database Provider: MySQL 8 / Compatible MariaDB
+// Internal Storage Timezone: UTC (Display Timezone: Asia/Jakarta)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  USER
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+  DELETED
+}
+
+enum DocumentType {
+  INCOMING_LETTER
+  OUTGOING_LETTER
+  INTERNAL_LETTER
+  OTHER
+  REPORT
+  ADMINISTRATIVE_DATA
+}
+
+enum DocumentStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+  DELETED
+}
+
+enum StorageProvider {
+  GOOGLE_DRIVE
+}
+
+enum FileUploadStatus {
+  PENDING
+  UPLOADED
+  FAILED
+  DELETED
+}
+
+enum DispositionType {
+  NOTE
+  FORWARD
+}
+
+enum DispositionStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum OrganizationProfileType {
+  MAIN
+  PERSONAL
+}
+
+enum NotificationType {
+  DISPOSITION_RECEIVED
+  DISPOSITION_UPDATED
+  DOCUMENT_SHARED
+  SYSTEM_NOTICE
+  ACCOUNT_NOTICE
+}
+
+enum LoginEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGOUT
+  LOGOUT_ALL
+  TOKEN_REFRESH
+  PASSWORD_CHANGED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+// ============================================================================
+// MODELS
+// ============================================================================
+
+model User {
+  id            String        @id @default(uuid()) @db.Char(36)
+  username      String        @unique @db.VarChar(191)
+  passwordHash  String        @map("password_hash") @db.VarChar(255)
+  role          UserRole      @default(USER)
+  accountStatus AccountStatus @default(ACTIVE) @map("account_status")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  deletedAt     DateTime?     @map("deleted_at")
+
+  // Relations
+  sessions             Session[]
+  documents            Document[]            @relation("OwnedDocuments")
+  documentFiles        DocumentFile[]        @relation("OwnedDocumentFiles")
+  documentRevisions    DocumentRevision[]    @relation("DocumentRevisionEditor")
+  sentDispositions     Disposition[]         @relation("SentDispositions")
+  receivedDispositions Disposition[]         @relation("ReceivedDispositions")
+  organizationProfiles OrganizationProfile[] @relation("PersonalOrganizationProfiles")
+  documentTemplates    DocumentTemplate[]    @relation("UserDocumentTemplates")
+  notifications        Notification[]        @relation("UserNotifications")
+  activityLogs         ActivityLog[]         @relation("UserActivityLogs")
+  loginHistories       LoginHistory[]        @relation("UserLoginHistories")
+  importJobs           ImportJob[]           @relation("UserImportJobs")
+  exportJobs           ExportJob[]           @relation("UserExportJobs")
+  passwordResetTokens  PasswordResetToken[]  @relation("UserPasswordResets")
+  createdPasswordResets PasswordResetToken[] @relation("CreatedPasswordResets")
+
+  @@index([role])
+  @@index([accountStatus])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model Session {
+  id                String    @id @default(uuid()) @db.Char(36)
+  userId            String    @map("user_id") @db.Char(36)
+  tokenHash         String    @unique @map("token_hash") @db.VarChar(255)
+  tokenFamily       String    @map("token_family") @db.Char(36)
+  rememberMe        Boolean   @default(false) @map("remember_me")
+  userAgent         String?   @map("user_agent") @db.VarChar(512)
+  ipAddress         String?   @map("ip_address") @db.VarChar(45)
+  deviceName        String?   @map("device_name") @db.VarChar(191)
+  expiresAt         DateTime  @map("expires_at")
+  familyExpiresAt   DateTime  @map("family_expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  revokedReason     String?   @map("revoked_reason") @db.VarChar(64)
+  replacedByTokenId String?   @map("replaced_by_token_id") @db.Char(36)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenFamily])
+  @@index([expiresAt])
+  @@index([familyExpiresAt])
+  @@index([revokedAt])
+  @@index([createdAt])
+  @@map("sessions")
+}
+
+model Document {
+  id             String         @id @default(uuid()) @db.Char(36)
+  ownerId        String         @map("owner_id") @db.Char(36)
+  documentType   DocumentType   @map("document_type")
+  documentNumber String?        @map("document_number") @db.VarChar(128)
+  title          String         @db.VarChar(255)
+  subject        String?        @db.VarChar(500)
+  description    String?        @db.Text
+  content        String?        @db.LongText
+  senderName     String?        @map("sender_name") @db.VarChar(191)
+  recipientName  String?        @map("recipient_name") @db.VarChar(191)
+  documentDate   DateTime?      @map("document_date")
+  receivedDate   DateTime?      @map("received_date")
+  status         DocumentStatus @default(DRAFT)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  deletedAt      DateTime?      @map("deleted_at")
+
+  // Relations
+  owner         User               @relation("OwnedDocuments", fields: [ownerId], references: [id], onDelete: Restrict)
+  files         DocumentFile[]
+  revisions     DocumentRevision[]
+  dispositions  Disposition[]
+  notifications Notification[]
+
+  @@index([ownerId])
+  @@index([documentType])
+  @@index([documentNumber])
+  @@index([documentDate])
+  @@index([receivedDate])
+  @@index([status])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@index([ownerId, status, deletedAt])
+  @@map("documents")
+}
+
+model DocumentFile {
+  id               String           @id @default(uuid()) @db.Char(36)
+  documentId       String           @map("document_id") @db.Char(36)
+  ownerId          String           @map("owner_id") @db.Char(36)
+  originalFilename String           @map("original_filename") @db.VarChar(255)
+  mimeType         String           @map("mime_type") @db.VarChar(128)
+  fileSize         BigInt           @map("file_size")
+  storageProvider  StorageProvider  @default(GOOGLE_DRIVE) @map("storage_provider")
+  externalFileId   String?          @map("external_file_id") @db.VarChar(255)
+  uploadStatus     FileUploadStatus @default(PENDING) @map("upload_status")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+  deletedAt        DateTime?        @map("deleted_at")
+
+  // Relations
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  owner    User     @relation("OwnedDocumentFiles", fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([documentId])
+  @@index([ownerId])
+  @@index([externalFileId])
+  @@index([uploadStatus])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@map("document_files")
+}
+
+model DocumentRevision {
+  id              String   @id @default(uuid()) @db.Char(36)
+  documentId      String   @map("document_id") @db.Char(36)
+  editorId        String   @map("editor_id") @db.Char(36)
+  revisionNumber  Int      @map("revision_number")
+  contentSnapshot String   @map("content_snapshot") @db.LongText
+  changeSummary   String?  @map("change_summary") @db.VarChar(500)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  // Relations
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  editor   User     @relation("DocumentRevisionEditor", fields: [editorId], references: [id], onDelete: Restrict)
+
+  @@unique([documentId, revisionNumber])
+  @@index([documentId])
+  @@index([editorId])
+  @@index([createdAt])
+  @@map("document_revisions")
+}
+
+model Disposition {
+  id              String            @id @default(uuid()) @db.Char(36)
+  documentId      String            @map("document_id") @db.Char(36)
+  senderId        String            @map("sender_id") @db.Char(36)
+  recipientId     String?           @map("recipient_id") @db.Char(36)
+  instruction     String            @db.Text
+  dispositionType DispositionType   @map("disposition_type")
+  status          DispositionStatus @default(PENDING)
+  expiresAt       DateTime?         @map("expires_at")
+  revokedAt       DateTime?         @map("revoked_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  // Relations
+  document  Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  sender    User     @relation("SentDispositions", fields: [senderId], references: [id], onDelete: Restrict)
+  recipient User?    @relation("ReceivedDispositions", fields: [recipientId], references: [id], onDelete: Restrict)
+
+  @@index([documentId])
+  @@index([senderId])
+  @@index([recipientId])
+  @@index([dispositionType])
+  @@index([status])
+  @@index([createdAt])
+  @@index([documentId, recipientId, revokedAt])
+  @@map("dispositions")
+}
+
+model OrganizationProfile {
+  id                String                  @id @default(uuid()) @db.Char(36)
+  ownerId           String?                 @map("owner_id") @db.Char(36)
+  profileType       OrganizationProfileType @default(PERSONAL) @map("profile_type")
+  mainProfileKey    String?                 @unique @map("main_profile_key") @db.VarChar(16)
+  organizationName  String                  @map("organization_name") @db.VarChar(255)
+  logoReference     String?                 @map("logo_reference") @db.VarChar(512)
+  address           String?                 @db.Text
+  phone             String?                 @db.VarChar(64)
+  email             String?                 @db.VarChar(191)
+  responsiblePerson String?                 @map("responsible_person") @db.VarChar(191)
+  letterheadInfo    String?                 @map("letterhead_info") @db.Text
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+
+  // Relations
+  owner User? @relation("PersonalOrganizationProfiles", fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId])
+  @@index([profileType])
+  @@index([createdAt])
+  @@map("organization_profiles")
+}
+
+model DocumentTemplate {
+  id               String   @id @default(uuid()) @db.Char(36)
+  ownerId          String?  @map("owner_id") @db.Char(36)
+  name             String   @db.VarChar(191)
+  description      String?  @db.Text
+  content          String   @db.LongText
+  isSystemTemplate Boolean  @default(false) @map("is_system_template")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  owner User? @relation("UserDocumentTemplates", fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId])
+  @@index([isSystemTemplate])
+  @@index([createdAt])
+  @@map("document_templates")
+}
+
+model Notification {
+  id                String           @id @default(uuid()) @db.Char(36)
+  recipientId       String           @map("recipient_id") @db.Char(36)
+  title             String           @db.VarChar(255)
+  message           String           @db.Text
+  notificationType  NotificationType @map("notification_type")
+  relatedDocumentId String?          @map("related_document_id") @db.Char(36)
+  readAt            DateTime?        @map("read_at")
+  createdAt         DateTime         @default(now()) @map("created_at")
+
+  // Relations
+  recipient       User      @relation("UserNotifications", fields: [recipientId], references: [id], onDelete: Restrict)
+  relatedDocument Document? @relation(fields: [relatedDocumentId], references: [id], onDelete: Restrict)
+
+  @@index([recipientId])
+  @@index([relatedDocumentId])
+  @@index([notificationType])
+  @@index([readAt])
+  @@index([createdAt])
+  @@index([recipientId, readAt])
+  @@map("notifications")
+}
+
+model ActivityLog {
+  id         String   @id @default(uuid()) @db.Char(36)
+  actorId    String?  @map("actor_id") @db.Char(36)
+  action     String   @db.VarChar(128)
+  entityType String   @map("entity_type") @db.VarChar(128)
+  entityId   String?  @map("entity_id") @db.Char(36)
+  // Strictly non-sensitive operational metadata only (never passwords, tokens, OAuth secrets, or private content)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  actor User? @relation("UserActivityLogs", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+model LoginHistory {
+  id                String         @id @default(uuid()) @db.Char(36)
+  userId            String?        @map("user_id") @db.Char(36)
+  attemptedUsername String?        @map("attempted_username") @db.VarChar(191)
+  eventType         LoginEventType @map("event_type")
+  userAgent         String?        @map("user_agent") @db.VarChar(512)
+  ipAddress         String?        @map("ip_address") @db.VarChar(45)
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  // Relations
+  user User? @relation("UserLoginHistories", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([eventType])
+  @@index([attemptedUsername, createdAt])
+  @@index([createdAt])
+  @@map("login_histories")
+}
+
+model ImportJob {
+  id             String    @id @default(uuid()) @db.Char(36)
+  ownerId        String    @map("owner_id") @db.Char(36)
+  status         JobStatus @default(PENDING)
+  filename       String    @db.VarChar(255)
+  resultMetadata Json?     @map("result_metadata")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+
+  // Relations
+  owner User @relation("UserImportJobs", fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("import_jobs")
+}
+
+model ExportJob {
+  id             String    @id @default(uuid()) @db.Char(36)
+  ownerId        String    @map("owner_id") @db.Char(36)
+  status         JobStatus @default(PENDING)
+  filename       String?   @db.VarChar(255)
+  resultMetadata Json?     @map("result_metadata")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+
+  // Relations
+  owner User @relation("UserExportJobs", fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("export_jobs")
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid()) @db.Char(36)
+  userId      String    @map("user_id") @db.Char(36)
+  tokenHash   String    @unique @map("token_hash") @db.VarChar(255)
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  createdById String?   @map("created_by_id") @db.Char(36)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user      User  @relation("UserPasswordResets", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("CreatedPasswordResets", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([usedAt])
+  @@map("password_reset_tokens")
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(128)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
