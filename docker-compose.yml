@@ -1,0 +1,84 @@
+# Single-host deployment stack for Humans.
+#
+# IMPORTANT: the MySQL data lives in the named volume `mysql_data`.
+# `docker compose down -v` DELETES that volume and therefore the database.
+# Never use `-v` during normal operations, upgrades or rollbacks; see
+# docs/operations.md before running any destructive command.
+#
+# Exactly ONE backend replica is supported (in-memory throttling, in-process
+# retention scheduler). Do not scale the backend service.
+
+name: humans
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-humans_db}
+      MYSQL_USER: ${MYSQL_USER:-humans_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      BACKEND_PORT: "3000"
+      DATABASE_URL: mysql://${MYSQL_USER:-humans_user}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-humans_db}
+      # nginx is the direct peer; needed for correct client IPs in throttling.
+      TRUST_PROXY: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # One-shot migration/seed tooling. Run explicitly:
+  #   docker compose --profile tools run --rm migrate
+  migrate:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrate
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: mysql://${MYSQL_USER:-humans_user}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-humans_db}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+    name: humans_mysql_data
