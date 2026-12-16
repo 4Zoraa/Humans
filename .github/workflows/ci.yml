@@ -168,9 +168,15 @@ jobs:
 
       - name: Verify published ports
         run: |
-          test -z "$(docker compose port mysql 3306 || true)"
-          test -z "$(docker compose port backend 3000 || true)"
-          docker compose port frontend 80 | grep -q ':8080'
+          mysql_ports=$(docker compose ps --format '{{.Ports}}' mysql)
+          backend_ports=$(docker compose ps --format '{{.Ports}}' backend)
+          frontend_ports=$(docker compose ps --format '{{.Ports}}' frontend)
+          echo "mysql ports: '$mysql_ports'"
+          echo "backend ports: '$backend_ports'"
+          echo "frontend ports: '$frontend_ports'"
+          if echo "$mysql_ports" | grep -q -- '->'; then echo "::error::mysql publishes a host port: '$mysql_ports'"; exit 1; fi
+          if echo "$backend_ports" | grep -q -- '->'; then echo "::error::backend publishes a host port: '$backend_ports'"; exit 1; fi
+          if ! echo "$frontend_ports" | grep -q '8080->80'; then echo "::error::frontend is not published on 8080: '$frontend_ports'"; exit 1; fi
 
       - name: Verify backend health and nginx API proxy
         run: |
