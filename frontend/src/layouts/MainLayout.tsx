@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { cn } from '@/utils';
-import { NavLink, useNavigate } from 'react-router-dom';
-import { Home, Grid, FileText, Clock, Trash, BarChart2, Settings, Users, Globe, Menu, Moon, Sun, ChevronLeft, ChevronRight } from 'lucide-react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Home, Grid, FileText, Clock, Trash, BarChart2, Settings, Users, Globe, Menu, Moon, Sun, ChevronLeft, ChevronRight, Send, Upload } from 'lucide-react';
 import { SidebarNavItem, SidebarNavSection } from '@/components/common/Sidebar';
 import { TopNavUserMenu } from '@/components/common/TopNav';
+import { NotificationBell } from '@/components/common/NotificationBell';
 import { X } from 'lucide-react';
 import { useAuth } from '@/features/auth';
+import { useAppSettings, useTheme } from '@/features/settings';
 import { formatApiError } from '@/services/http';
 
 interface MainLayoutProps {
@@ -56,10 +58,31 @@ const NAV_ITEMS = [
     roles: ['ADMIN', 'USER'] as const,
   },
   {
-    key: 'laporan-ekspor',
-    label: 'Laporan & Ekspor',
-    href: '/laporan-ekspor',
+    key: 'laporan',
+    label: 'Laporan',
+    href: '/laporan',
     icon: BarChart2,
+    roles: ['ADMIN', 'USER'] as const,
+  },
+  {
+    key: 'impor-data',
+    label: 'Impor Data',
+    href: '/impor-data',
+    icon: Upload,
+    roles: ['ADMIN', 'USER'] as const,
+  },
+  {
+    key: 'laporan-ekspor',
+    label: 'Riwayat Job',
+    href: '/laporan-ekspor',
+    icon: Clock,
+    roles: ['ADMIN', 'USER'] as const,
+  },
+  {
+    key: 'disposisi',
+    label: 'Disposisi',
+    href: '/disposisi',
+    icon: Send,
     roles: ['ADMIN', 'USER'] as const,
   },
   {
@@ -90,29 +113,27 @@ const ADMIN_NAV_ITEMS = [
 
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const { user, logout } = useAuth();
+  const { effectiveTheme, toggleTheme } = useTheme();
+  const { settings } = useAppSettings();
   const navigate = useNavigate();
+  const location = useLocation();
 
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 1024);
   useEffect(() => {
-    const html = document.documentElement;
-    html.classList.remove('dark');
-    html.style.setProperty('--background', theme === 'light' ? '#F7F7F5' : '#20252D');
-    html.style.setProperty('--foreground', theme === 'light' ? '#1F1F1F' : '#F7F7F5');
-    localStorage.setItem('humans-theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('humans-theme') as 'light' | 'dark' | null;
-    if (savedTheme) {
-      setTheme(savedTheme);
-    }
+    const onResize = () => setIsMobile(window.innerWidth < 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const isLinkActive = (href: string): boolean => {
+    if (href === '/') return location.pathname === '/';
+    return location.pathname === href || location.pathname.startsWith(`${href}/`);
+  };
+
   const toggleSidebar = () => setSidebarCollapsed(!sidebarCollapsed);
-  const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   const toggleMobileMenu = () => setMobileMenuOpen(!mobileMenuOpen);
 
   const handleLogout = async () => {
@@ -130,12 +151,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     }
   };
 
-  const isMobile = window.innerWidth < 1024;
-
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* Top Navigation */}
-      <header className="border-b border-border-subtle bg-white/90 backdrop-blur-sm shadow-sm sticky top-0 z-10 flex items-center justify-between px-4 py-3 bg-background/80">
+      <header className="print:hidden border-b border-border-subtle bg-white/90 backdrop-blur-sm shadow-sm sticky top-0 z-10 flex items-center justify-between px-4 py-3 bg-background/80">
         <div className="flex items-center space-x-3">
           <NavLink
             to="/"
@@ -148,8 +167,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
               }
             )}
           >
-            <span className="hidden sm:block text-2xl">H</span>
-            <span className="italic text-sm tracking-wider">Humans</span>
+            {settings.logoUrl ? (
+              <img src={settings.logoUrl} alt="" className="hidden h-8 w-8 rounded object-contain sm:block" />
+            ) : (
+              <span className="hidden sm:block text-2xl">{settings.appName.charAt(0) || 'H'}</span>
+            )}
+            <span className="italic text-sm tracking-wider">{settings.appName}</span>
           </NavLink>
 
           {/* Mobile sidebar toggle */}
@@ -167,18 +190,21 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
         <div className="flex items-center space-x-4">
           {/* Theme toggle */}
           <button
-            onClick={toggleTheme}
+            onClick={() => void toggleTheme()}
             className={cn(
               'rounded-md p-1.5 hover:bg-slate-100 transition-colors',
               {
-                'text-champagneGold': theme === 'light',
-                'text-slate-300': theme === 'dark',
+                'text-champagneGold': effectiveTheme === 'light',
+                'text-slate-300': effectiveTheme === 'dark',
               }
             )}
             aria-label="Toggle theme"
           >
-            {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            {effectiveTheme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
           </button>
+
+          {/* Notification bell (authenticated users only) */}
+          {user && <NotificationBell />}
 
           {/* User avatar / menu */}
           <div className="relative">
@@ -188,29 +214,6 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
               loggingOut={loggingOut}
             />
 
-            {mobileMenuOpen && (
-              <div className="absolute right-0 mt-2 w-48 rounded-md bg-white p-4 border border-slate-200 shadow-md z-10">
-                <p className="text-sm font-medium text-slate-900 mb-3">
-                  {user?.username ?? 'User'}
-                </p>
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    navigate('/pengaturan');
-                  }}
-                  className="w-full text-left text-sm text-slate-500 hover:text-slate-700 pb-2 border-b border-slate-200"
-                >
-                  Settings
-                </button>
-                <button
-                  onClick={handleLogout}
-                  disabled={loggingOut}
-                  className="w-full text-left text-sm text-slate-500 hover:text-slate-700 disabled:opacity-50"
-                >
-                  {loggingOut ? 'Logout...' : 'Logout'}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </header>
@@ -220,32 +223,31 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
         {/* Sidebar */}
         <aside
           className={cn(
-            'w-64 flex shrink-0 border-r border-border-subtle bg-white/90 min-h-screen flex-col',
-            {
-              'collapse w-16': sidebarCollapsed,
-              'lg:block': !isMobile,
-            },
-            'overflow-y-auto',
+            'print:hidden hidden lg:flex shrink-0 border-r border-border-subtle bg-white/90 min-h-screen flex-col overflow-y-auto',
+            sidebarCollapsed ? 'w-16' : 'w-64',
           )}
         >
           <div className="flex-1 px-4 py-3 pt-6">
             <NavLink
               to="/"
+              title={sidebarCollapsed ? 'Dashboard' : undefined}
               className={cn(
                 'flex items-center space-x-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 group-hover:bg-slate-100 transition-colors',
                 {
-                  'text-champagneGold font-medium bg-champagneGold/5': isActive('/'),
+                  'text-champagneGold font-medium bg-champagneGold/5': isLinkActive('/'),
                 }
               )}
             >
-              <span className="hidden sm:block text-2xl">H</span>
-              <span>Dashboard</span>
+              <span className="hidden sm:block text-2xl">{settings.appName.charAt(0) || 'H'}</span>
+              {!sidebarCollapsed && <span>Dashboard</span>}
             </NavLink>
 
             <div className="mt-4 flex items-center justify-between">
-              <h4 className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">
-                Navigation
-              </h4>
+              {!sidebarCollapsed && (
+                <h4 className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">
+                  Navigation
+                </h4>
+              )}
               <button
                 onClick={toggleSidebar}
                 className="hidden lg:block p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100"
@@ -257,16 +259,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
           </div>
 
           <nav className="flex-1 pt-2">
-            <SidebarNavSection title="Utama">
+            <SidebarNavSection title="Utama" collapsed={sidebarCollapsed}>
               {NAV_ITEMS.map((item) => (
-                <SidebarNavItem key={item.key} item={item} isActive={isActive(item.href)} />
+                <SidebarNavItem key={item.key} item={item} isActive={isLinkActive(item.href)} collapsed={sidebarCollapsed} />
               ))}
             </SidebarNavSection>
 
             {user?.role === 'ADMIN' && (
-              <SidebarNavSection title="Admin">
+              <SidebarNavSection title="Admin" collapsed={sidebarCollapsed}>
                 {ADMIN_NAV_ITEMS.map((item) => (
-                  <SidebarNavItem key={item.key} item={item} isActive={isActive(item.href)} />
+                  <SidebarNavItem key={item.key} item={item} isActive={isLinkActive(item.href)} collapsed={sidebarCollapsed} />
                 ))}
               </SidebarNavSection>
             )}
@@ -282,7 +284,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
           }
         )}>
           {/* Breadcrumb/Page Header */}
-          <div className="mb-6">
+          <div className="mb-6 print:hidden">
             <nav className="bg-white rounded-xl p-4 shadow-sm border border-border-subtle">
               <ol className="flex items-center space-x-1 bg-slate-50 rounded-lg p-2">
                 <li>
@@ -314,48 +316,42 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
 
       {/* Mobile sidebar drawer */}
       {isMobile && mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
-          onClick={toggleMobileMenu}
-        />
-      )}
-
-      {isMobile && (
-        <div
-          className="fixed left-0 inset-y-0 z-50 w-64 bg-white/90 transform transform-translate-x-0 sm:translate-x--[260px] transition-transform duration-300 ease-in-out"
-          onClick={toggleMobileMenu}
-        >
-          <div className="px-4 py-3 pt-6 border-b border-border-subtle">
-            <h3 className="text-lg font-semibold text-slate-900">Humans</h3>
-            <button
-              onClick={toggleMobileMenu}
-              className="mt-2 rounded-md p-1 hover:bg-slate-100 absolute right-2"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <nav className="flex-1 pt-2">
-            <SidebarNavSection title="Utama">
-              {NAV_ITEMS.map((item) => (
-                <SidebarNavItem key={item.key} item={item} isActive={isActive(item.href)} />
-              ))}
-            </SidebarNavSection>
-            {user?.role === 'ADMIN' && (
-              <SidebarNavSection title="Admin">
-                {ADMIN_NAV_ITEMS.map((item) => (
-                  <SidebarNavItem key={item.key} item={item} isActive={isActive(item.href)} />
+        <>
+          <div
+            className="print:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div
+            className="print:hidden fixed left-0 inset-y-0 z-50 w-64 overflow-y-auto bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative px-4 py-3 pt-6 border-b border-border-subtle">
+              <h3 className="text-lg font-semibold text-slate-900">{settings.appName}</h3>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Tutup navigasi"
+                className="rounded-md p-1 hover:bg-slate-100 absolute right-2 top-3"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <nav className="flex-1 pt-2 px-2">
+              <SidebarNavSection title="Utama">
+                {NAV_ITEMS.map((item) => (
+                  <SidebarNavItem key={item.key} item={item} isActive={isLinkActive(item.href)} />
                 ))}
               </SidebarNavSection>
-            )}
-          </nav>
-        </div>
+              {user?.role === 'ADMIN' && (
+                <SidebarNavSection title="Admin">
+                  {ADMIN_NAV_ITEMS.map((item) => (
+                    <SidebarNavItem key={item.key} item={item} isActive={isLinkActive(item.href)} />
+                  ))}
+                </SidebarNavSection>
+              )}
+            </nav>
+          </div>
+        </>
       )}
     </div>
   );
-}
-
-function isActive(href: string): boolean {
-  const path = window.location.pathname;
-  if (href === '/') return path === '/';
-  return path === href || path.startsWith(`${href}/`);
 }

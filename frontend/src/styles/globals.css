@@ -29,3 +29,138 @@
     }
   }
 }
+
+/* --- Document editor & content (Phase 8) --------------------------------- */
+
+.document-editor .tiptap {
+  min-height: 13rem;
+  outline: none;
+}
+
+.document-editor .tiptap p {
+  margin: 0.35em 0;
+}
+
+.document-editor .tiptap h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0.6em 0 0.3em;
+}
+
+.document-editor .tiptap h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0.55em 0 0.3em;
+}
+
+.document-editor .tiptap h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin: 0.5em 0 0.25em;
+}
+
+.document-editor .tiptap ul,
+.document-editor .tiptap ol {
+  padding-left: 1.4rem;
+  margin: 0.4em 0;
+}
+
+.document-editor .tiptap ul {
+  list-style: disc;
+}
+
+.document-editor .tiptap ol {
+  list-style: decimal;
+}
+
+.document-editor .tiptap blockquote {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 0.85rem;
+  color: #475569;
+  margin: 0.5em 0;
+}
+
+.document-editor .tiptap hr {
+  border: none;
+  border-top: 1px solid #cbd5e1;
+  margin: 0.8em 0;
+}
+
+.document-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.document-content h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0.6em 0 0.3em;
+}
+
+.document-content h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0.55em 0 0.3em;
+}
+
+.document-content h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin: 0.5em 0 0.25em;
+}
+
+.document-content p {
+  margin: 0.35em 0;
+}
+
+.document-content ul,
+.document-content ol {
+  padding-left: 1.4rem;
+  margin: 0.4em 0;
+}
+
+.document-content ul {
+  list-style: disc;
+}
+
+.document-content ol {
+  list-style: decimal;
+}
+
+.document-content blockquote {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 0.85rem;
+  color: #475569;
+  margin: 0.5em 0;
+}
+
+.document-content hr {
+  border: none;
+  border-top: 1px solid #cbd5e1;
+  margin: 0.8em 0;
+}
+
+/* --- Print / PDF export (Phase 8) --------------------------------------- */
+
+@page {
+  size: A4;
+  margin: 18mm;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  .document-content,
+  .document-content p,
+  .document-content h1,
+  .document-content h2,
+  .document-content h3 {
+    color: #000 !important;
+  }
+}

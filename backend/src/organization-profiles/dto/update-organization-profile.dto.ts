@@ -15,30 +15,30 @@ export class UpdateOrganizationProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(512)
-  logoReference?: string;
+  logoReference?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(4000)
-  address?: string;
+  address?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(64)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsEmail()
   @MaxLength(191)
-  email?: string;
+  email?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(191)
-  responsiblePerson?: string;
+  responsiblePerson?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(4000)
-  letterheadInfo?: string;
+  letterheadInfo?: string | null;
 }

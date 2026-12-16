@@ -147,6 +147,24 @@ describe('Auth (Phase 3 e2e)', () => {
     expect(second.body.code).toBe('SETUP_ALREADY_COMPLETED');
   });
 
+  it('throttles repeated initial-admin attempts', async () => {
+    const previousLimit = process.env.THROTTLE_AUTH_INITIAL_ADMIN_LIMIT;
+    process.env.THROTTLE_AUTH_INITIAL_ADMIN_LIMIT = '1';
+    try {
+      const attempt = () =>
+        request(app.getHttpServer())
+          .post('/api/v1/auth/initial-admin')
+          .set('X-Initial-Admin-Secret', process.env.INITIAL_ADMIN_SETUP_SECRET!)
+          .send({ username: 'admin', password, confirmPassword: password });
+      await attempt();
+      const second = await attempt();
+      expect(second.status).toBe(429);
+      expect(second.body.code).toBe('RATE_LIMITED');
+    } finally {
+      process.env.THROTTLE_AUTH_INITIAL_ADMIN_LIMIT = previousLimit ?? '10000';
+    }
+  });
+
   it('validates access tokens on protected routes', async () => {
     await register('alice').expect(201);
     const res = await login('alice').expect(200);
@@ -347,6 +365,21 @@ describe('Auth (Phase 3 e2e)', () => {
     }
     const res = await login('nobody', 'WrongPassword123').expect(429);
     expect(res.body.code).toBe('RATE_LIMITED');
+    const retryAfter = Number(res.headers['retry-after']);
+    expect(Number.isInteger(retryAfter)).toBe(true);
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+  });
+
+  it('resets the failed-login counter after a successful login', async () => {
+    await register('alice').expect(201);
+
+    for (let i = 0; i < 4; i += 1) {
+      await login('alice', 'WrongPassword123').expect(401);
+    }
+    await login('alice').expect(200);
+
+    await login('alice', 'WrongPassword123').expect(401);
+    await login('alice', 'WrongPassword123').expect(401);
   });
 });
 

@@ -12,6 +12,7 @@ interface ExceptionBody {
   code?: string;
   message?: string | object;
   error?: string;
+  retryAfter?: number;
 }
 
 @Catch()
@@ -39,6 +40,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
         message = body.message ?? res;
         code = body.code;
         error = body.error;
+        if (typeof body.retryAfter === 'number' && Number.isFinite(body.retryAfter)) {
+          response.setHeader(
+            'Retry-After',
+            String(Math.max(1, Math.ceil(body.retryAfter))),
+          );
+          delete body.retryAfter;
+        }
       } else {
         message = res;
       }
@@ -76,6 +84,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         return 'NOT_FOUND';
       case HttpStatus.CONFLICT:
         return 'CONFLICT';
+      case HttpStatus.PAYLOAD_TOO_LARGE:
+        return 'FILE_TOO_LARGE';
       case HttpStatus.TOO_MANY_REQUESTS:
         return 'RATE_LIMITED';
       default:

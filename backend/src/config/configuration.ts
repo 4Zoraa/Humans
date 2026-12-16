@@ -1,4 +1,9 @@
-﻿export interface AppConfig {
+﻿import {
+  DEFAULT_ALLOWED_EXTENSIONS,
+  DEFAULT_ALLOWED_MIME_TYPES,
+} from '../documents/upload-validator';
+
+export interface AppConfig {
   port: number;
   frontendUrl: string;
   nodeEnv: string;
@@ -6,6 +11,9 @@
   trustProxy: boolean;
   database: {
     url: string | undefined;
+  };
+  http: {
+    jsonBodyLimit: string;
   };
   jwt: {
     accessSecret: string | undefined;
@@ -31,11 +39,26 @@
     limit: number;
     loginTtlMs: number;
     loginLimit: number;
+    loginMaxBuckets: number;
   };
   google: {
     clientId: string | undefined;
     clientSecret: string | undefined;
     redirectUri: string | undefined;
+  };
+  drive: {
+    maxUploadBytes: number;
+  };
+  uploads: {
+    allowedExtensions: string[];
+    allowedMimeTypes: string[];
+  };
+  retention: {
+    schedulerEnabled: boolean;
+    intervalMs: number;
+    shutdownTimeoutMs: number;
+    documentRetentionDays: number;
+    accountRetentionDays: number;
   };
   security: {
     tokenEncryptionKey: string | undefined;
@@ -57,6 +80,32 @@ const toSameSite = (value: string | undefined): 'lax' | 'strict' | 'none' => {
   return 'lax';
 };
 
+const toList = (value: string | undefined, fallback: readonly string[]): string[] => {
+  if (value === undefined) return [...fallback];
+  const items = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : [...fallback];
+};
+
+export const DEFAULT_JSON_BODY_LIMIT = '2mb';
+const BODY_LIMIT_PATTERN = /^\d+(?:b|kb|mb|gb)?$/i;
+
+/**
+ * Transport limit for JSON/form bodies (Express `bytes` syntax), kept distinct
+ * from DTO/database storage limits. Invalid values fall back to the default
+ * rather than making the server fail to boot.
+ */
+export function normalizeBodyLimit(
+  value: string | undefined,
+  fallback: string = DEFAULT_JSON_BODY_LIMIT,
+): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed || !BODY_LIMIT_PATTERN.test(trimmed)) return fallback;
+  return trimmed.toLowerCase();
+}
+
 export default (): AppConfig => {
   const nodeEnv = process.env.NODE_ENV || 'development';
   return {
@@ -67,6 +116,9 @@ export default (): AppConfig => {
     trustProxy: toBool(process.env.TRUST_PROXY, false),
     database: {
       url: process.env.DATABASE_URL,
+    },
+    http: {
+      jsonBodyLimit: normalizeBodyLimit(process.env.JSON_BODY_LIMIT),
     },
     jwt: {
       accessSecret: process.env.JWT_ACCESS_SECRET,
@@ -92,11 +144,34 @@ export default (): AppConfig => {
       limit: toInt(process.env.THROTTLE_LIMIT, 100),
       loginTtlMs: toInt(process.env.LOGIN_THROTTLE_TTL_MS, 60_000),
       loginLimit: toInt(process.env.LOGIN_THROTTLE_LIMIT, 5),
+      loginMaxBuckets: toInt(process.env.LOGIN_THROTTLE_MAX_BUCKETS, 10_000),
     },
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      redirectUri: process.env.GOOGLE_REDIRECT_URI,
+      redirectUri:
+        process.env.GOOGLE_REDIRECT_URI ||
+        'http://localhost:3000/api/v1/storage/google/callback',
+    },
+    drive: {
+      maxUploadBytes: toInt(process.env.DRIVE_MAX_UPLOAD_BYTES, 26_214_400),
+    },
+    uploads: {
+      allowedExtensions: toList(
+        process.env.UPLOAD_ALLOWED_EXTENSIONS,
+        DEFAULT_ALLOWED_EXTENSIONS,
+      ),
+      allowedMimeTypes: toList(
+        process.env.UPLOAD_ALLOWED_MIME_TYPES,
+        DEFAULT_ALLOWED_MIME_TYPES,
+      ),
+    },
+    retention: {
+      schedulerEnabled: toBool(process.env.RETENTION_SCHEDULER_ENABLED, true),
+      intervalMs: toInt(process.env.RETENTION_INTERVAL_MS, 21_600_000),
+      shutdownTimeoutMs: toInt(process.env.RETENTION_SHUTDOWN_TIMEOUT_MS, 10_000),
+      documentRetentionDays: toInt(process.env.DOCUMENT_RETENTION_DAYS, 30),
+      accountRetentionDays: toInt(process.env.ACCOUNT_RETENTION_DAYS, 30),
     },
     security: {
       tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY,

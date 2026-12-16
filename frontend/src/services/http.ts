@@ -1,7 +1,17 @@
 import { ApiErrorResponse, AuthSessionResponse } from '@/types';
+import {
+  createTimedSignal,
+  resolveTimeoutMs,
+  type TimedSignal,
+  type TimeoutKind,
+} from './request-timeout';
 
+// In production builds, never fall back to localhost (that would make every
+// user's browser call itself). Default to the same-origin API path, which the
+// deployment reverse-proxy must route to the backend; VITE_API_URL overrides.
 export const API_BASE_URL: string =
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '/api/v1' : 'http://localhost:3000/api/v1');
 
 const REFRESH_PATH = '/auth/refresh';
 
@@ -63,6 +73,39 @@ export interface RequestOptions {
   auth?: boolean;
   /** Attach the X-CSRF-Token header from the readable cookie (default: true for non-GET). */
   csrf?: boolean;
+  /** Return the raw Blob instead of parsed JSON (used for file downloads). */
+  responseType?: 'json' | 'blob';
+  /** Caller cancellation signal; preserved alongside the internal timeout. */
+  signal?: AbortSignal;
+  /** Explicit timeout override in ms (upload/download/health budgets otherwise). */
+  timeoutMs?: number;
+}
+
+function safeJsonParse(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: string }).name === 'AbortError'
+  );
+}
+
+function toTransportError(error: unknown, control: TimedSignal): ApiError {
+  if (control.timedOut()) {
+    return new ApiError(0, 'REQUEST_TIMEOUT', 'Request timed out');
+  }
+  if (control.cancelled() || isAbortError(error)) {
+    return new ApiError(0, 'REQUEST_CANCELLED', 'Request cancelled');
+  }
+  return new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server');
 }
 
 async function request<T>(
@@ -70,10 +113,16 @@ async function request<T>(
   options: RequestOptions = {},
   bearerToken: string | null,
 ): Promise<T> {
+  if (options.signal?.aborted) {
+    throw new ApiError(0, 'REQUEST_CANCELLED', 'Request cancelled');
+  }
+
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { ...options.headers };
 
-  if (options.body !== undefined) {
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (options.body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -87,37 +136,55 @@ async function request<T>(
     headers['Authorization'] = `Bearer ${bearerToken}`;
   }
 
-  let response: Response;
+  const timeoutKind: TimeoutKind = isFormData
+    ? 'upload'
+    : options.responseType === 'blob'
+      ? 'download'
+      : 'api';
+  const control = createTimedSignal(
+    resolveTimeoutMs(timeoutKind, options.timeoutMs),
+    options.signal,
+  );
+
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
       credentials: 'include',
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: control.signal,
+      body:
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
     });
-  } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server');
-  }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const text = await response.text();
-  let payload: unknown = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = null;
+    if (response.status === 204) {
+      return undefined as T;
     }
-  }
 
-  if (!response.ok) {
-    throw parseErrorBody(response.status, payload);
-  }
+    if (options.responseType === 'blob') {
+      if (!response.ok) {
+        const errorPayload = safeJsonParse(await response.text());
+        throw parseErrorBody(response.status, errorPayload);
+      }
+      return (await response.blob()) as T;
+    }
 
-  return payload as T;
+    const payload = safeJsonParse(await response.text());
+
+    if (!response.ok) {
+      throw parseErrorBody(response.status, payload);
+    }
+
+    return payload as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw toTransportError(error, control);
+  } finally {
+    control.cleanup();
+  }
 }
 
 /**
@@ -196,8 +263,32 @@ const CODE_MESSAGES: Record<string, string> = {
   FORBIDDEN: 'Anda tidak memiliki akses untuk melakukan aksi ini.',
   NOT_FOUND: 'Data tidak ditemukan.',
   NETWORK_ERROR: 'Tidak dapat terhubung ke server. Periksa koneksi Anda.',
+  REQUEST_TIMEOUT: 'Permintaan melebihi batas waktu. Silakan coba lagi.',
+  REQUEST_CANCELLED: 'Permintaan dibatalkan.',
   SETUP_ALREADY_COMPLETED: 'Setup admin sudah pernah dilakukan.',
   INVALID_RESET_TOKEN: 'Token reset tidak valid atau sudah kedaluwarsa.',
+  CANNOT_MODIFY_SELF: 'Anda tidak dapat mengubah atau menghapus akun sendiri.',
+  LAST_ADMIN_PROTECTED: 'Minimal satu administrator aktif harus tersisa.',
+  MAIN_PROFILE_EXISTS: 'Profil organisasi utama sudah ada.',
+  ACCOUNT_ALREADY_DELETED: 'Akun tersebut sudah dihapus.',
+  DRIVE_NOT_CONFIGURED: 'Integrasi Google Drive belum dikonfigurasi di server.',
+  DRIVE_NOT_CONNECTED: 'Google Drive belum terhubung. Hubungkan akun di halaman Pengaturan.',
+  DRIVE_OAUTH_FAILED: 'Autentikasi Google gagal. Silakan coba lagi.',
+  DRIVE_OAUTH_STATE_INVALID: 'Sesi autentikasi tidak valid. Silakan mulai ulang.',
+  DRIVE_TOKEN_REFRESH_FAILED: 'Sesi Google Drive kedaluwarsa. Hubungkan ulang akun.',
+  DRIVE_UPLOAD_FAILED: 'Unggahan ke Google Drive gagal. Silakan coba lagi.',
+  DRIVE_DOWNLOAD_FAILED: 'Pengunduhan dari Google Drive gagal. Silakan coba lagi.',
+  DRIVE_QUOTA_EXCEEDED: 'Kuota penyimpanan Google Drive penuh.',
+  DRIVE_RATE_LIMITED: 'Permintaan ke Google terlalu banyak. Coba lagi nanti.',
+  DRIVE_API_ERROR: 'Layanan Google Drive sedang bermasalah. Coba lagi nanti.',
+  DRIVE_FILE_MISSING: 'File tidak tersedia di Google Drive.',
+  FILE_TOO_LARGE: 'Ukuran file melebihi batas yang diizinkan.',
+  FILE_REQUIRED: 'Pilih file terlebih dahulu.',
+  IMPORT_INVALID_FILE: 'File Excel tidak valid atau header tidak dikenali.',
+  IMPORT_TOO_MANY_ROWS: 'Jumlah baris melebihi batas maksimum 1000 baris.',
+  IMPORT_ALREADY_COMMITTED: 'Job impor ini sudah diproses sebelumnya.',
+  EXPORT_NOT_READY: 'Ekspor belum selesai diproses.',
+  REPORT_INVALID_RANGE: 'Rentang tanggal tidak valid. Pastikan tanggal awal sebelum tanggal akhir.',
 };
 
 export function formatApiError(err: unknown, fallback = 'Terjadi kesalahan. Silakan coba lagi.'): string {

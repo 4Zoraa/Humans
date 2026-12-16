@@ -12,11 +12,13 @@ export interface SidebarNavItemProps {
     roles: readonly string[];
   };
   isActive: boolean;
+  collapsed?: boolean;
 }
 
 export const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   item,
   isActive,
+  collapsed = false,
 }) => {
   const { user } = useAuth();
 
@@ -29,6 +31,8 @@ export const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   return (
     <NavLink
       to={item.href}
+      title={collapsed ? item.label : undefined}
+      aria-label={collapsed ? item.label : undefined}
       className={cn(
         'flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
         {
@@ -40,9 +44,11 @@ export const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
       )}
     >
       <item.icon className="h-4 w-4 flex-shrink-0" />
-      <span className="ml-2 flex-1 whitespace-nowrap">
-        {item.label}
-      </span>
+      {!collapsed && (
+        <span className="ml-2 flex-1 whitespace-nowrap">
+          {item.label}
+        </span>
+      )}
     </NavLink>
   );
 };
@@ -50,17 +56,21 @@ export const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
 export interface SidebarNavSectionProps {
   title: string;
   children: React.ReactNode;
+  collapsed?: boolean;
 }
 
 export const SidebarNavSection: React.FC<SidebarNavSectionProps> = ({
   title,
   children,
+  collapsed = false,
 }) => {
   return (
     <div className="mb-2">
-      <p className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
-        {title}
-      </p>
+      {!collapsed && (
+        <p className="text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
+          {title}
+        </p>
+      )}
       <div className="space-y-1">
         {children}
       </div>
