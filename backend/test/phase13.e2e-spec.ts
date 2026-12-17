@@ -7,31 +7,12 @@ import { AppModule } from '../src/app.module';
 import { LoginThrottleService } from '../src/auth/services';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { PrismaService } from '../src/prisma';
+import { resetDatabase } from './db-reset';
 import { GoogleDriveApi } from '../src/storage/google-drive.client';
 import { FakeGoogleDriveApi } from './fake-google-drive';
 
 const API = '/api/v1';
 const password = 'Password1234';
-
-async function resetDb(prisma: PrismaService) {
-  await prisma.userPreference.deleteMany();
-  await prisma.googleDriveConnection.deleteMany();
-  await prisma.passwordResetToken.deleteMany();
-  await prisma.loginHistory.deleteMany();
-  await prisma.activityLog.deleteMany();
-  await prisma.notification.deleteMany();
-  await prisma.disposition.deleteMany();
-  await prisma.documentFile.deleteMany();
-  await prisma.documentRevision.deleteMany();
-  await prisma.document.deleteMany();
-  await prisma.documentTemplate.deleteMany();
-  await prisma.organizationProfile.deleteMany();
-  await prisma.importJob.deleteMany();
-  await prisma.exportJob.deleteMany();
-  await prisma.session.deleteMany();
-  await prisma.systemSetting.deleteMany();
-  await prisma.user.deleteMany();
-}
 
 describe('Phase 13 dashboard & settings (e2e)', () => {
   let app: INestApplication;
@@ -59,7 +40,7 @@ describe('Phase 13 dashboard & settings (e2e)', () => {
   });
 
   beforeEach(async () => {
-    await resetDb(prisma);
+    await resetDatabase(prisma);
     throttle.reset();
     fakeDrive.reset();
   });
