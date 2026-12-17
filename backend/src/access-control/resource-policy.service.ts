@@ -86,6 +86,23 @@ export class ResourcePolicyService {
     return file;
   }
 
+  async getOwnedFile(user: AuthUser, fileId: string) {
+    const file = await this.prisma.documentFile.findFirst({
+      where: {
+        id: fileId,
+        deletedAt: null,
+        document: {
+          deletedAt: null,
+          ownerId: user.id,
+        },
+      },
+    });
+    if (!file) {
+      throw AuthError.notFound('File not found');
+    }
+    return file;
+  }
+
   async getOwnedRevision(user: AuthUser, revisionId: string) {
     const revision = await this.prisma.documentRevision.findFirst({
       where: {

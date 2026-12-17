@@ -7,20 +7,33 @@ import { RegisterPage } from '@/pages/RegisterPage';
 import { PasswordChangePage } from '@/pages/PasswordChangePage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { ArsipSuratPage } from '@/pages/ArsipSuratPage';
+import { DocumentDetailPage } from '@/pages/DocumentDetailPage';
 import { TemplateSuratPage } from '@/pages/TemplateSuratPage';
 import { LaporanEksporPage } from '@/pages/LaporanEksporPage';
+import { ReportsPage } from '@/pages/ReportsPage';
+import { ImportDataPage } from '@/pages/ImportDataPage';
 import { AdminManageUsersPage } from '@/pages/AdminManageUsersPage';
-import { BuatSuratPlaceholder } from '@/pages/BuatSuratPlaceholder';
-import { RiwayatDokumenPlaceholder } from '@/pages/RiwayatDokumenPlaceholder';
-import { RecycleBinPlaceholder } from '@/pages/RecycleBinPlaceholder';
-import { PengaturanPlaceholder } from '@/pages/PengaturanPlaceholder';
+import { BuatSuratPage } from '@/pages/BuatSuratPage';
+import { RiwayatDokumenPage } from '@/pages/RiwayatDokumenPage';
+import { RecycleBinPage } from '@/pages/RecycleBinPage';
+import { PengaturanPage } from '@/pages/PengaturanPage';
+import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
+import { DispositionsPage } from '@/pages/DispositionsPage';
+import { NotificationsPage } from '@/pages/NotificationsPage';
 import { RequireAuth, RequireRole } from '@/features/auth';
 
 export const AppRoutes: React.FC = () => {
   return (
     <MainLayout>
       <Routes>
-        <Route path="/" element={<HomePage />} />
+        <Route
+          path="/"
+          element={
+            <RequireAuth>
+              <HomePage />
+            </RequireAuth>
+          }
+        />
 
         {/* Authentication Routes */}
         <Route path="/login" element={<LoginPage />} />
@@ -44,10 +57,18 @@ export const AppRoutes: React.FC = () => {
           }
         />
         <Route
+          path="/arsip-surat/:id"
+          element={
+            <RequireAuth>
+              <DocumentDetailPage />
+            </RequireAuth>
+          }
+        />
+        <Route
           path="/buat-surat"
           element={
             <RequireAuth>
-              <BuatSuratPlaceholder />
+              <BuatSuratPage />
             </RequireAuth>
           }
         />
@@ -63,7 +84,7 @@ export const AppRoutes: React.FC = () => {
           path="/riwayat-dokumen"
           element={
             <RequireAuth>
-              <RiwayatDokumenPlaceholder />
+              <RiwayatDokumenPage />
             </RequireAuth>
           }
         />
@@ -71,7 +92,23 @@ export const AppRoutes: React.FC = () => {
           path="/recycle-bin"
           element={
             <RequireAuth>
-              <RecycleBinPlaceholder />
+              <RecycleBinPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/laporan"
+          element={
+            <RequireAuth>
+              <ReportsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/impor-data"
+          element={
+            <RequireAuth>
+              <ImportDataPage />
             </RequireAuth>
           }
         />
@@ -84,10 +121,26 @@ export const AppRoutes: React.FC = () => {
           }
         />
         <Route
+          path="/disposisi"
+          element={
+            <RequireAuth>
+              <DispositionsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/notifikasi"
+          element={
+            <RequireAuth>
+              <NotificationsPage />
+            </RequireAuth>
+          }
+        />
+        <Route
           path="/pengaturan"
           element={
             <RequireAuth>
-              <PengaturanPlaceholder />
+              <PengaturanPage />
             </RequireAuth>
           }
         />
@@ -98,6 +151,14 @@ export const AppRoutes: React.FC = () => {
           element={
             <RequireRole role="ADMIN">
               <AdminManageUsersPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/admin/settings"
+          element={
+            <RequireRole role="ADMIN">
+              <AdminSettingsPage />
             </RequireRole>
           }
         />

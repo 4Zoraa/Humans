@@ -14,7 +14,10 @@ export interface AuditRecord {
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async record(record: AuditRecord): Promise<void> {
+  async record(
+    record: AuditRecord,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<void> {
     const data: Prisma.ActivityLogUncheckedCreateInput = {
       actorId: record.actorId ?? null,
       action: record.action,
@@ -24,6 +27,6 @@ export class AuditService {
     if (record.metadata !== undefined) {
       data.metadata = record.metadata;
     }
-    await this.prisma.activityLog.create({ data });
+    await tx.activityLog.create({ data });
   }
 }

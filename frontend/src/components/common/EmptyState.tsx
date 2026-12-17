@@ -7,6 +7,7 @@ export interface EmptyStateProps {
   action?: React.ReactNode;
   icon?: React.ReactNode;
   actionLabel?: string;
+  onAction?: () => void;
   suggestedActions?: React.ReactNode;
 }
 
@@ -15,7 +16,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   description,
   action,
   icon: customIcon,
-  actionLabel = 'Try again',
+  actionLabel,
+  onAction,
   suggestedActions,
 }) => {
   const iconNode = customIcon ?? <Search className="h-6 w-6 text-slate-400" />;
@@ -39,15 +41,23 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       {action && (
         <div className="flex justify-center pt-4">
           {typeof action === 'string' ? (
-            <button className="text-slate-400 hover:text-slate-600">{action}</button>
+            <p className="text-sm text-slate-400">{action}</p>
           ) : (
             action
           )}
         </div>
       )}
 
-      {actionLabel && (
-        <button className="mt-4 text-slate-400 hover:text-slate-600 text-sm">{actionLabel}</button>
+      {/* The shortcut action only exists when a real handler is supplied:
+          an inert "Try again" button is never rendered. */}
+      {actionLabel && onAction && (
+        <button
+          type="button"
+          onClick={onAction}
+          className="mt-4 text-slate-400 hover:text-slate-600 text-sm underline-offset-2 hover:underline"
+        >
+          {actionLabel}
+        </button>
       )}
     </div>
   );

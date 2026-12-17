@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   AccountStatus,
   DocumentStatus,
@@ -14,9 +15,7 @@ import { AuthUser } from '../auth/interfaces';
 import { SessionService } from '../auth/services';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { AdminUsersQueryDto, UpdateAccountStatusDto } from './dto';
-
-const ACCOUNT_RETENTION_DAYS = 30;
+import { AdminUsersQueryDto, UpdateAccountStatusDto, UserDirectoryQueryDto } from './dto';
 
 type AccountMetadata = Pick<
   User,
@@ -35,7 +34,12 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly sessionService: SessionService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService,
   ) {}
+
+  private get accountRetentionDays(): number {
+    return this.config.get<number>('retention.accountRetentionDays', 30);
+  }
 
   private accountMetadata(user: AccountMetadata): AccountMetadata {
     return {
@@ -84,8 +88,7 @@ export class UsersService {
     return { items, page, limit, total };
   }
 
-  async activity(user: AuthUser, query: ActivityQueryDto) {
-    const { page, limit, skip, take } = paginationParams(query);
+  async activity(user: AuthUser, query: ActivityQueryDto) {    const { page, limit, skip, take } = paginationParams(query);
     const where: Prisma.ActivityLogWhereInput = {
       actorId: user.id,
       ...(query.action ? { action: query.action } : {}),
@@ -109,6 +112,27 @@ export class UsersService {
       this.prisma.activityLog.count({ where }),
     ]);
     return { items, page, limit, total };
+  }
+
+  /**
+   * Search-only directory for recipient pickers: active, non-deleted accounts
+   * other than the caller, exposing only id and username.
+   */
+  async directory(user: AuthUser, query: UserDirectoryQueryDto) {
+    const search = query.search.trim();
+    if (search.length < 2) return { items: [] };
+    const items = await this.prisma.user.findMany({
+      where: {
+        id: { not: user.id },
+        accountStatus: AccountStatus.ACTIVE,
+        deletedAt: null,
+        username: { contains: search },
+      },
+      select: { id: true, username: true },
+      orderBy: { username: 'asc' },
+      take: Math.min(query.limit ?? 10, 20),
+    });
+    return { items };
   }
 
   async adminList(query: AdminUsersQueryDto) {
@@ -145,6 +169,42 @@ export class UsersService {
       throw AuthError.notFound('User not found');
     }
     return this.accountMetadata(target);
+  }
+
+  async adminActivity(targetId: string, query: ActivityQueryDto) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetId },
+      select: { id: true },
+    });
+    if (!target) {
+      throw AuthError.notFound('User not found');
+    }
+    const { page, limit, skip, take } = paginationParams(query);
+    const where: Prisma.ActivityLogWhereInput = {
+      AND: [
+        {
+          OR: [
+            { actorId: targetId },
+            { entityType: 'User', entityId: targetId },
+          ],
+        },
+        ...(query.action ? [{ action: query.action }] : []),
+        ...(query.entityType ? [{ entityType: query.entityType }] : []),
+      ],
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.activityLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          actor: { select: { id: true, username: true, role: true } },
+        },
+      }),
+      this.prisma.activityLog.count({ where }),
+    ]);
+    return { items, page, limit, total };
   }
 
   async adminUpdateStatus(
@@ -327,7 +387,7 @@ export class UsersService {
       entityId: targetId,
       metadata: {
         username: targetUsername,
-        retentionDays: ACCOUNT_RETENTION_DAYS,
+        retentionDays: this.accountRetentionDays,
         documentsRetained: retained.documentsRetained,
         filesRetained: retained.filesRetained,
       },
@@ -337,7 +397,7 @@ export class UsersService {
       success: true,
       userId: targetId,
       accountStatus: AccountStatus.DELETED,
-      retentionDays: ACCOUNT_RETENTION_DAYS,
+      retentionDays: this.accountRetentionDays,
       ...retained,
     };
   }

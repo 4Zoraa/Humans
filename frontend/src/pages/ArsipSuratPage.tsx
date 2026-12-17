@@ -1,7 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card, EmptyState, ErrorState, Input, LoadingIndicator, Badge, Button, ListPagination } from '@/components';
-import { listDocuments } from '@/services/api';
+import { useNavigate } from 'react-router-dom';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Input,
+  ListPagination,
+  LoadingIndicator,
+  Modal,
+} from '@/components';
+import { deleteDocument, listDocuments } from '@/services/api';
 import { formatApiError } from '@/services/http';
+import { useClampedPage } from '@/hooks';
 import { DocumentSummary, Paginated } from '@/types';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -30,12 +42,18 @@ function formatDate(value: string | null): string {
 }
 
 export const ArsipSuratPage: React.FC = () => {
+  const navigate = useNavigate();
   const [data, setData] = useState<Paginated<DocumentSummary> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const reconcilePage = useClampedPage(page, setPage);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DocumentSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,12 +61,13 @@ export const ArsipSuratPage: React.FC = () => {
     try {
       const result = await listDocuments({ page, limit: 20, search: search || undefined });
       setData(result);
+      reconcilePage(result.total, result.limit);
     } catch (err) {
       setError(formatApiError(err, 'Gagal memuat daftar dokumen.'));
     } finally {
       setLoading(false);
     }
-  }, [page, search]);
+  }, [page, search, reconcilePage]);
 
   useEffect(() => {
     load();
@@ -60,14 +79,33 @@ export const ArsipSuratPage: React.FC = () => {
     setSearch(searchInput.trim());
   };
 
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteDocument(pendingDelete.id);
+      setPendingDelete(null);
+      setNotice(`"${pendingDelete.title}" dipindahkan ke Recycle Bin.`);
+      await load();
+    } catch (err) {
+      setDeleteError(formatApiError(err, 'Gagal menghapus dokumen.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-white rounded-2xl border border-border-subtle p-6 shadow-sm">
-        <div className="max-w-3xl">
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Arsip Surat</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Daftar dokumen yang dapat Anda akses sesuai hak milik dan disposisi aktif.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-3xl">
+            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Arsip Surat</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Daftar dokumen yang dapat Anda akses sesuai hak milik dan disposisi aktif.
+            </p>
+          </div>
+          <Button onClick={() => navigate('/buat-surat')}>Buat Surat</Button>
         </div>
 
         <form onSubmit={onSearch} className="mt-4 flex gap-2 max-w-md">
@@ -85,6 +123,15 @@ export const ArsipSuratPage: React.FC = () => {
         </form>
       </div>
 
+      {notice && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 flex items-center justify-between gap-4">
+          <span>{notice}</span>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/recycle-bin')}>
+            Buka Recycle Bin
+          </Button>
+        </div>
+      )}
+
       <Card title="Dokumen" description={data ? `${data.total} dokumen ditemukan` : undefined}>
         {loading ? (
           <div className="h-40 flex items-center justify-center text-slate-400">
@@ -92,11 +139,15 @@ export const ArsipSuratPage: React.FC = () => {
           </div>
         ) : error ? (
           <ErrorState title="Gagal Memuat" message={error} retry onRetry={load} />
-        ) : !data || data.items.length === 0 ? (
+        ) : !data || data.total === 0 ? (
           <EmptyState
             title="Belum Ada Dokumen"
             description="Catatan surat belum dimasukkan ke dalam sistem"
-            suggestedActions={<>Menunggu data...</>}
+            suggestedActions={
+              <Button size="sm" onClick={() => navigate('/buat-surat')}>
+                Buat Surat Pertama
+              </Button>
+            }
           />
         ) : (
           <div className="overflow-x-auto">
@@ -108,6 +159,7 @@ export const ArsipSuratPage: React.FC = () => {
                   <th className="py-2 pr-4 font-medium">Jenis</th>
                   <th className="py-2 pr-4 font-medium">Status</th>
                   <th className="py-2 pr-4 font-medium">Tanggal</th>
+                  <th className="py-2 pr-4 font-medium">Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -131,11 +183,37 @@ export const ArsipSuratPage: React.FC = () => {
                         <Badge variant={status.variant}>{status.label}</Badge>
                       </td>
                       <td className="py-3 pr-4 text-slate-600">{formatDate(doc.documentDate)}</td>
+                      <td className="py-3 pr-4">
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => navigate(`/arsip-surat/${doc.id}`)}
+                          >
+                            Detail
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setPendingDelete(doc);
+                            }}
+                          >
+                            Hapus
+                          </Button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            {data.items.length === 0 && (
+              <p className="py-6 text-center text-sm text-slate-500">
+                Tidak ada dokumen pada halaman ini.
+              </p>
+            )}
             <ListPagination
               page={data.page}
               limit={data.limit}
@@ -146,6 +224,35 @@ export const ArsipSuratPage: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <Modal
+        isOpen={pendingDelete !== null}
+        onClose={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        title="Hapus Dokumen"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            Dokumen{' '}
+            <span className="font-medium text-slate-900">{pendingDelete?.title}</span> akan
+            dipindahkan ke Recycle Bin selama 30 hari dan dapat dipulihkan kembali.
+          </p>
+          {deleteError && (
+            <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {deleteError}
+            </div>
+          )}
+          <div className="flex gap-2 justify-end">
+            <Button variant="outline" onClick={() => setPendingDelete(null)} disabled={deleting}>
+              Batal
+            </Button>
+            <Button variant="secondary" onClick={confirmDelete} disabled={deleting}>
+              {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

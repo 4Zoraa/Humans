@@ -13,6 +13,7 @@ import { UserRole } from '@prisma/client';
 import { AuthUser } from '../auth/interfaces';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ActivityQueryDto } from '../common/dto/activity-query.dto';
 import { AdminUsersQueryDto, UpdateAccountStatusDto } from './dto';
 import { UsersService } from './users.service';
 
@@ -29,6 +30,11 @@ export class AdminUsersController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.usersService.adminGet(id);
+  }
+
+  @Get(':id/activity')
+  activity(@Param('id') id: string, @Query() query: ActivityQueryDto) {
+    return this.usersService.adminActivity(id, query);
   }
 
   @Patch(':id/status')

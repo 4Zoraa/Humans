@@ -9,14 +9,14 @@ export interface PasswordInputProps extends React.InputHTMLAttributes<HTMLInputE
 }
 
 export const PasswordInput: React.FC<PasswordInputProps> = ({
-  children,
+  children: _children,
   className,
   label,
   error,
   disabled,
   ...props
 }) => {
-  const [visible, setVisible] = useState<boolean>(true);
+  const [visible, setVisible] = useState<boolean>(false);
 
   return (
     <div className={cn('space-y-1.5', error && 'text-sm font-medium text-error')}>
@@ -43,8 +43,11 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
         <button
           type="button"
           onClick={() => setVisible((prev) => !prev)}
+          disabled={disabled}
+          aria-label={visible ? 'Sembunyikan password' : 'Tampilkan password'}
+          aria-pressed={visible}
           className={cn(
-            'absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none',
+            'absolute right-3 top-1/2 -translate-y-1/2',
             {
               'text-slate-500 hover:text-slate-600': visible,
               'text-slate-400 hover:text-slate-500': !visible,

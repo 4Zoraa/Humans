@@ -111,21 +111,23 @@ model User {
   deletedAt     DateTime?     @map("deleted_at")
 
   // Relations
-  sessions             Session[]
-  documents            Document[]            @relation("OwnedDocuments")
-  documentFiles        DocumentFile[]        @relation("OwnedDocumentFiles")
-  documentRevisions    DocumentRevision[]    @relation("DocumentRevisionEditor")
-  sentDispositions     Disposition[]         @relation("SentDispositions")
-  receivedDispositions Disposition[]         @relation("ReceivedDispositions")
-  organizationProfiles OrganizationProfile[] @relation("PersonalOrganizationProfiles")
-  documentTemplates    DocumentTemplate[]    @relation("UserDocumentTemplates")
-  notifications        Notification[]        @relation("UserNotifications")
-  activityLogs         ActivityLog[]         @relation("UserActivityLogs")
-  loginHistories       LoginHistory[]        @relation("UserLoginHistories")
-  importJobs           ImportJob[]           @relation("UserImportJobs")
-  exportJobs           ExportJob[]           @relation("UserExportJobs")
-  passwordResetTokens  PasswordResetToken[]  @relation("UserPasswordResets")
-  createdPasswordResets PasswordResetToken[] @relation("CreatedPasswordResets")
+  sessions              Session[]
+  documents             Document[]             @relation("OwnedDocuments")
+  documentFiles         DocumentFile[]         @relation("OwnedDocumentFiles")
+  documentRevisions     DocumentRevision[]     @relation("DocumentRevisionEditor")
+  sentDispositions      Disposition[]          @relation("SentDispositions")
+  receivedDispositions  Disposition[]          @relation("ReceivedDispositions")
+  organizationProfiles  OrganizationProfile[]  @relation("PersonalOrganizationProfiles")
+  documentTemplates     DocumentTemplate[]     @relation("UserDocumentTemplates")
+  notifications         Notification[]         @relation("UserNotifications")
+  activityLogs          ActivityLog[]          @relation("UserActivityLogs")
+  loginHistories        LoginHistory[]         @relation("UserLoginHistories")
+  importJobs            ImportJob[]            @relation("UserImportJobs")
+  exportJobs            ExportJob[]            @relation("UserExportJobs")
+  passwordResetTokens   PasswordResetToken[]   @relation("UserPasswordResets")
+  createdPasswordResets PasswordResetToken[]   @relation("CreatedPasswordResets")
+  googleDriveConnection GoogleDriveConnection?
+  preference            UserPreference?
 
   @@index([role])
   @@index([accountStatus])
@@ -299,20 +301,22 @@ model OrganizationProfile {
 }
 
 model DocumentTemplate {
-  id               String   @id @default(uuid()) @db.Char(36)
-  ownerId          String?  @map("owner_id") @db.Char(36)
-  name             String   @db.VarChar(191)
-  description      String?  @db.Text
-  content          String   @db.LongText
-  isSystemTemplate Boolean  @default(false) @map("is_system_template")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
+  id               String       @id @default(uuid()) @db.Char(36)
+  ownerId          String?      @map("owner_id") @db.Char(36)
+  name             String       @db.VarChar(191)
+  description      String?      @db.Text
+  content          String       @db.LongText
+  documentType     DocumentType? @map("document_type")
+  isSystemTemplate Boolean      @default(false) @map("is_system_template")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
 
   // Relations
   owner User? @relation("UserDocumentTemplates", fields: [ownerId], references: [id], onDelete: Restrict)
 
   @@index([ownerId])
   @@index([isSystemTemplate])
+  @@index([documentType])
   @@index([createdAt])
   @@map("document_templates")
 }
@@ -439,4 +443,52 @@ model SystemSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+// Phase 13: per-user presentation and notification preferences. A missing row
+// means "use defaults", so existing accounts keep their current behaviour.
+model UserPreference {
+  userId                      String   @id @map("user_id") @db.Char(36)
+  theme                       String   @default("light") @db.VarChar(16)
+  locale                      String   @default("id") @db.VarChar(8)
+  density                     String   @default("comfortable") @db.VarChar(16)
+  inAppNotifications          Boolean  @default(true) @map("in_app_notifications")
+  notifyDispositionReceived   Boolean  @default(true) @map("notify_disposition_received")
+  notifyDispositionUpdated    Boolean  @default(true) @map("notify_disposition_updated")
+  notifyDocumentShared        Boolean  @default(true) @map("notify_document_shared")
+  notifySystemNotice          Boolean  @default(true) @map("notify_system_notice")
+  createdAt                   DateTime @default(now()) @map("created_at")
+  updatedAt                   DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+// Phase 7: single shared Google Drive connection (the manager's personal account).
+// Exactly one row is enforced at the service level. Tokens are AES-256-GCM
+// encrypted with TOKEN_ENCRYPTION_KEY before persisting; plaintext tokens are
+// never stored, logged, or exposed through the API.
+model GoogleDriveConnection {
+  id                    String    @id @default(uuid()) @db.Char(36)
+  userId                String    @unique @map("user_id") @db.Char(36)
+  connectedEmail        String?   @map("connected_email") @db.VarChar(255)
+  folderId              String?   @map("folder_id") @db.VarChar(255)
+  encryptedRefreshToken String?   @map("encrypted_refresh_token") @db.Text
+  encryptedAccessToken  String?   @map("encrypted_access_token") @db.Text
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at")
+  scopes                String?   @db.VarChar(512)
+  // Pending OAuth state (CSRF protection for the public callback), bound to the
+  // initiating admin and a short expiry; cleared on successful exchange.
+  oauthState          String?    @map("oauth_state") @db.VarChar(128)
+  oauthStateExpiresAt   DateTime? @map("oauth_state_expires_at")
+  oauthStateUserId      String?   @map("oauth_state_user_id") @db.Char(36)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("google_drive_connections")
 }

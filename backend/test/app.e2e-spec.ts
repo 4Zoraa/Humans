@@ -28,7 +28,6 @@ describe('HealthController (e2e)', () => {
       .expect(200)
       .expect({
         status: 'ok',
-        service: 'humans-backend',
       });
   });
 });

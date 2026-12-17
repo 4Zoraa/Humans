@@ -1,4 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Res } from '@nestjs/common';
+import { Response } from 'express';
 import { Public } from '../auth/decorators';
 import { HealthService } from './health.service';
 import { HealthResponseDto } from './dto/health-response.dto';
@@ -9,7 +10,13 @@ export class HealthController {
   constructor(private readonly healthService: HealthService) {}
 
   @Get()
-  getHealth(): HealthResponseDto {
-    return this.healthService.check();
+  async getHealth(
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<HealthResponseDto> {
+    const result = await this.healthService.check();
+    if (result.status !== 'ok' && res) {
+      res.statusCode = 503;
+    }
+    return result;
   }
 }

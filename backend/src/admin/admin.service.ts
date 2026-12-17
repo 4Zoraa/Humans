@@ -8,7 +8,12 @@ import { paginationParams } from '../common/dto/pagination-query.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateSettingDto } from './dto';
 
-const RESERVED_SETTING_KEYS = new Set(['initial_admin_completed']);
+const RESERVED_SETTING_KEYS = new Set([
+  'initial_admin_completed',
+  'app.branding',
+  'storage.thresholds',
+  'storage.last_sync',
+]);
 const SETTING_KEY_PATTERN = /^[a-zA-Z0-9_.-]{1,128}$/;
 
 @Injectable()

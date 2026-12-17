@@ -1,4 +1,4 @@
-﻿import { HttpException, Injectable } from '@nestjs/common';
+﻿import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   AccountStatus,
@@ -10,6 +10,7 @@ import {
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { AuthError } from '../common/auth-error';
 import {
   AdminResetInitiateDto,
@@ -44,6 +45,7 @@ export class AuthService {
     private readonly cookieService: CookieService,
     private readonly loginHistory: LoginHistoryService,
     private readonly loginThrottle: LoginThrottleService,
+    private readonly audit: AuditService,
   ) {}
 
   private safeUser(user: Pick<User, 'id' | 'username' | 'role' | 'accountStatus' | 'createdAt'>): SafeUser {
@@ -79,24 +81,28 @@ export class AuthService {
   }
 
   private assertOrigin(req: Request): void {
-    const origin = req.headers.origin;
-    if (!origin) {
-      if (this.config.get<string>('nodeEnv') === 'production') {
-        throw AuthError.forbidden('FORBIDDEN', 'Missing request origin');
-      }
+    const isProduction = this.config.get<string>('nodeEnv') === 'production';
+    if (!isProduction) {
       return;
     }
-    const allowed = new Set([
-      this.config.get<string>('frontendUrl', 'http://localhost:5173'),
-      'http://localhost:5173',
-      'http://127.0.0.1:5173',
-    ]);
-    if (!allowed.has(origin)) {
+
+    const origin = req.headers.origin;
+    if (!origin) {
+      throw AuthError.forbidden('FORBIDDEN', 'Missing request origin');
+    }
+
+    const frontendUrl = this.config.get<string>('frontendUrl', '');
+    if (!frontendUrl || this.normalizeOrigin(origin) !== this.normalizeOrigin(frontendUrl)) {
       throw AuthError.forbidden('FORBIDDEN', 'Origin not allowed');
     }
   }
 
-  async register(dto: RegisterDto): Promise<SafeUser> {
+  private normalizeOrigin(value: string): string {
+    return value.trim().replace(/\/+$/, '');
+  }
+
+  async register(dto: RegisterDto, req: Request): Promise<SafeUser> {
+    this.assertOrigin(req);
     this.assertPasswordMatch(dto.password, dto.confirmPassword);
     const username = this.normalizeUsername(dto.username);
 
@@ -124,7 +130,12 @@ export class AuthService {
     }
   }
 
-  async initialAdmin(dto: InitialAdminDto, setupSecret: string | undefined): Promise<SafeUser> {
+  async initialAdmin(
+    dto: InitialAdminDto,
+    setupSecret: string | undefined,
+    req: Request,
+  ): Promise<SafeUser> {
+    this.assertOrigin(req);
     const expectedSecret = this.config.get<string>('auth.initialAdminSetupSecret');
     if (!expectedSecret || !setupSecret || !this.tokenService.safeEqual(expectedSecret, setupSecret)) {
       throw AuthError.forbidden('INVALID_SETUP_SECRET', 'Invalid setup secret');
@@ -183,51 +194,69 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, req: Request, res: Response) {
+    this.assertOrigin(req);
     const username = this.normalizeUsername(dto.username);
     const meta = this.loginHistory.fromRequest(req);
-    this.loginThrottle.assertAllowed(`${meta.ipAddress ?? 'unknown'}:${username.toLowerCase()}`);
-    const user = await this.prisma.user.findUnique({ where: { username } });
+    const throttleKey = `${meta.ipAddress ?? 'unknown'}:${username.toLowerCase()}`;
+    this.loginThrottle.acquire(throttleKey);
 
-    if (!user) {
-      await this.passwordService.verifyDummy(dto.password);
-      await this.recordFailure(null, username, meta);
-      throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
+    let succeeded = false;
+    try {
+      const user = await this.prisma.user.findUnique({ where: { username } });
+
+      if (!user) {
+        await this.passwordService.verifyDummy(dto.password);
+        await this.recordFailure(null, username, meta);
+        throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
+      }
+
+      if (user.accountStatus !== AccountStatus.ACTIVE || user.deletedAt) {
+        await this.recordFailure(user.id, username, meta);
+        throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
+      }
+
+      const valid = await this.passwordService.verify(user.passwordHash, dto.password);
+      if (!valid) {
+        await this.recordFailure(user.id, username, meta);
+        throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
+      }
+
+      const rememberMe = dto.rememberMe === true;
+      const refreshToken = this.tokenService.generateRefreshToken();
+      const session = await this.sessionService.create({
+        userId: user.id,
+        refreshToken,
+        rememberMe,
+        meta,
+      });
+
+      const accessToken = await this.tokenService.signAccessToken(user.id, user.role, session.id);
+      const csrfToken = this.tokenService.generateCsrfToken();
+      const maxAge = this.cookieMaxAge(session);
+      this.cookieService.setRefreshToken(res, refreshToken, maxAge);
+      this.cookieService.setCsrfToken(res, csrfToken, maxAge);
+
+      await this.loginHistory.record({
+        userId: user.id,
+        attemptedUsername: username,
+        eventType: LoginEventType.LOGIN_SUCCESS,
+        meta,
+      });
+
+      succeeded = true;
+      return { accessToken, csrfToken, user: this.safeUser(user) };
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === HttpStatus.UNAUTHORIZED) {
+        this.loginThrottle.recordFailure(throttleKey);
+      } else {
+        this.loginThrottle.release(throttleKey);
+      }
+      throw error;
+    } finally {
+      if (succeeded) {
+        this.loginThrottle.recordSuccess(throttleKey);
+      }
     }
-
-    if (user.accountStatus !== AccountStatus.ACTIVE || user.deletedAt) {
-      await this.recordFailure(user.id, username, meta);
-      throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
-    }
-
-    const valid = await this.passwordService.verify(user.passwordHash, dto.password);
-    if (!valid) {
-      await this.recordFailure(user.id, username, meta);
-      throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
-    }
-
-    const rememberMe = dto.rememberMe === true;
-    const refreshToken = this.tokenService.generateRefreshToken();
-    const session = await this.sessionService.create({
-      userId: user.id,
-      refreshToken,
-      rememberMe,
-      meta,
-    });
-
-    const accessToken = await this.tokenService.signAccessToken(user.id, user.role, session.id);
-    const csrfToken = this.tokenService.generateCsrfToken();
-    const maxAge = this.cookieMaxAge(session);
-    this.cookieService.setRefreshToken(res, refreshToken, maxAge);
-    this.cookieService.setCsrfToken(res, csrfToken, maxAge);
-
-    await this.loginHistory.record({
-      userId: user.id,
-      attemptedUsername: username,
-      eventType: LoginEventType.LOGIN_SUCCESS,
-      meta,
-    });
-
-    return { accessToken, csrfToken, user: this.safeUser(user) };
   }
 
   async refresh(req: Request, res: Response, csrfHeader: string | undefined) {
@@ -361,6 +390,22 @@ export class AuthService {
     if (!target || target.accountStatus === AccountStatus.DELETED) {
       throw AuthError.notFound('User not found');
     }
+    // An admin-initiated reset hands the caller a working credential for the
+    // target account, so it must never be usable against administrators:
+    // admins change their own password via change-password, and peer-admin
+    // recovery stays a break-glass (direct database) operation.
+    if (target.id === admin.id) {
+      throw AuthError.forbidden(
+        'CANNOT_MODIFY_SELF',
+        'Use change-password to change your own password',
+      );
+    }
+    if (target.role === UserRole.ADMIN) {
+      throw AuthError.forbidden(
+        'FORBIDDEN',
+        'Administrator accounts cannot be reset by another administrator',
+      );
+    }
 
     const resetToken = crypto.randomBytes(32).toString('base64url');
     const tokenHash = this.tokenService.hashToken(resetToken);
@@ -389,11 +434,19 @@ export class AuthService {
       eventType: LoginEventType.PASSWORD_RESET_REQUESTED,
       meta: this.loginHistory.fromRequest(req),
     });
+    await this.audit.record({
+      actorId: admin.id,
+      action: 'ADMIN_PASSWORD_RESET_INITIATED',
+      entityType: 'User',
+      entityId: target.id,
+      metadata: { targetRole: target.role },
+    });
 
     return { userId: target.id, resetToken, expiresAt };
   }
 
   async resetPassword(dto: ResetPasswordDto, req: Request) {
+    this.assertOrigin(req);
     this.assertPasswordMatch(dto.newPassword, dto.confirmNewPassword, 'New password');
 
     const tokenHash = this.tokenService.hashToken(dto.token);
