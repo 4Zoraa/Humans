@@ -1,27 +1,12 @@
+import { assertTestDatabaseUrl } from './test-db-guard';
+
 process.env.NODE_ENV = 'test';
 // Allow an externally provided DATABASE_URL (e.g. local root password) to win;
 // fall back to the default local test database URL otherwise.
 //
-// SAFETY GUARD: e2e suites reset (deleteMany) every table before each test.
-// Refuse to run unless the target database name clearly belongs to tests, so
-// an ambient production DATABASE_URL can never be wiped by accident.
-function assertTestDatabaseUrl(rawUrl: string): void {
-  let databaseName: string;
-  try {
-    databaseName = decodeURIComponent(new URL(rawUrl).pathname.replace(/^\//, ''));
-  } catch {
-    databaseName = '';
-  }
-  const segments = databaseName.toLowerCase().split(/[^a-z0-9]+/);
-  if (!segments.includes('test')) {
-    throw new Error(
-      `Refusing to run e2e tests against database "${databaseName || '(unparseable)'}" ` +
-        'via DATABASE_URL. E2E suites delete all rows; point DATABASE_URL at a ' +
-        'dedicated test database (e.g. humans_test) or unset it to use the default.',
-    );
-  }
-}
-
+// SAFETY GUARD: e2e suites reset every table before each test (see db-reset.ts).
+// The shared guard refuses any database whose name does not clearly belong to
+// tests, so an ambient production DATABASE_URL can never be wiped by accident.
 process.env.DATABASE_URL =
   process.env.DATABASE_URL || 'mysql://root:@localhost:3306/humans_test';
 assertTestDatabaseUrl(process.env.DATABASE_URL);

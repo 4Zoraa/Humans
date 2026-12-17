@@ -17,6 +17,7 @@ import {
 import * as crypto from 'crypto';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { resetDatabase } from './db-reset';
 
 describe('Database Architecture & Constraints (Phase 2)', () => {
   let moduleRef: TestingModule;
@@ -34,6 +35,7 @@ describe('Database Architecture & Constraints (Phase 2)', () => {
 
     prisma = moduleRef.get<PrismaService>(PrismaService);
     await prisma.$connect();
+    await resetDatabase(prisma);
   });
 
   afterAll(async () => {

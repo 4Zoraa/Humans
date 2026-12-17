@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { LoginThrottleService } from '../src/auth/services';
 import { PrismaService } from '../src/prisma';
+import { resetDatabase } from './db-reset';
 
 const REFRESH_COOKIE = 'humans_refresh_token';
 const CSRF_COOKIE = 'humans_csrf';
@@ -23,24 +24,6 @@ function extractCookie(res: request.Response, name: string): string | undefined 
 
 function cookieHeader(refreshToken: string, csrfToken: string): string {
   return `${REFRESH_COOKIE}=${refreshToken}; ${CSRF_COOKIE}=${csrfToken}`;
-}
-
-async function resetDb(prisma: PrismaService) {
-  await prisma.passwordResetToken.deleteMany();
-  await prisma.loginHistory.deleteMany();
-  await prisma.activityLog.deleteMany();
-  await prisma.notification.deleteMany();
-  await prisma.disposition.deleteMany();
-  await prisma.documentFile.deleteMany();
-  await prisma.documentRevision.deleteMany();
-  await prisma.document.deleteMany();
-  await prisma.documentTemplate.deleteMany();
-  await prisma.organizationProfile.deleteMany();
-  await prisma.importJob.deleteMany();
-  await prisma.exportJob.deleteMany();
-  await prisma.session.deleteMany();
-  await prisma.systemSetting.deleteMany();
-  await prisma.user.deleteMany();
 }
 
 describe('Auth (Phase 3 e2e)', () => {
@@ -66,7 +49,7 @@ describe('Auth (Phase 3 e2e)', () => {
   });
 
   beforeEach(async () => {
-    await resetDb(prisma);
+    await resetDatabase(prisma);
     throttle.reset();
   });
 
