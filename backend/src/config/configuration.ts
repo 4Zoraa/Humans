@@ -2,6 +2,7 @@
   DEFAULT_ALLOWED_EXTENSIONS,
   DEFAULT_ALLOWED_MIME_TYPES,
 } from '../documents/upload-validator';
+import { resolveNodeEnv } from './env.validation';
 
 export interface AppConfig {
   port: number;
@@ -107,7 +108,7 @@ export function normalizeBodyLimit(
 }
 
 export default (): AppConfig => {
-  const nodeEnv = process.env.NODE_ENV || 'development';
+  const nodeEnv = resolveNodeEnv(process.env.NODE_ENV);
   return {
     port: toInt(process.env.BACKEND_PORT, 3000),
     frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',

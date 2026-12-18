@@ -27,6 +27,7 @@ set at minimum:
 
 | Variable | Production guidance |
 |---|---|
+| `NODE_ENV` | Supported values: `development`, `test`, `production` (trimmed, case-insensitive). Compose sets `production`. If missing it defaults to `development` with a startup warning; empty or unsupported values abort startup. |
 | `DATABASE_URL` | Overridden by Compose; only needed for non-Compose runs |
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD` | Required by `docker-compose.yml` |
 | `FRONTEND_URL` | The public HTTPS origin, e.g. `https://letters.example.com` |
@@ -115,5 +116,5 @@ Admin diagnostics: `GET /api/v1/admin/health` with an admin token.
 | Login succeeds but the session is lost | `COOKIE_SECURE=true` without HTTPS, or `FRONTEND_URL` mismatch |
 | `413` on uploads | Proxy `client_max_body_size` below the business limit |
 | Drive callback `reason=state` | Expired/replayed state, or `GOOGLE_REDIRECT_URI` mismatch |
-| Backend exits at boot in production | Placeholder/short secrets (`main.ts` assertions) |
+| Backend exits at boot in production | Placeholder/short secrets, or an empty/unsupported `NODE_ENV` (config validation aborts startup) |
 | All clients share one IP in throttling | `TRUST_PROXY` not enabled behind the proxy |

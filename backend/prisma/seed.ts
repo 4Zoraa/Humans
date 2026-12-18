@@ -1,6 +1,7 @@
 ﻿import { PrismaClient, UserRole, AccountStatus, OrganizationProfileType } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as argon2 from 'argon2';
+import { NodeEnv, resolveNodeEnv } from '../src/config/env.validation';
 
 const prisma = new PrismaClient();
 
@@ -43,7 +44,14 @@ async function cleanupSeedData() {
 }
 
 async function main() {
-  if (process.env.NODE_ENV === 'production') {
+  let nodeEnv: NodeEnv;
+  try {
+    nodeEnv = resolveNodeEnv(process.env.NODE_ENV);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
+  }
+  if (nodeEnv === 'production') {
     console.error('Refusing to run development seed script in production environment.');
     process.exit(1);
   }
