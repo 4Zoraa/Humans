@@ -14,49 +14,13 @@ import {
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { assertMultipartCeiling } from './documents/upload-limits';
 
-function assertSecrets(config: ConfigService) {
-  const env = config.get<string>('nodeEnv', 'development');
-  if (env !== 'production') return;
-
-  const databaseUrl =
-    config.get<string>('database.url') ?? process.env.DATABASE_URL;
-  if (
-    !databaseUrl ||
-    databaseUrl.includes('humans_user:humans_password') ||
-    databaseUrl.includes('replace-with')
-  ) {
-    throw new Error('DATABASE_URL is not configured for production');
-  }
-  if (!process.env.FRONTEND_URL) {
-    throw new Error('FRONTEND_URL must be explicitly configured for production');
-  }
-  const cookieSecure = (process.env.COOKIE_SECURE ?? '').trim().toLowerCase();
-  if (['false', '0', 'no', 'off'].includes(cookieSecure)) {
-    throw new Error('COOKIE_SECURE must not be disabled in production');
-  }
-
-  const checks: Array<[string, string | undefined]> = [
-    ['JWT_ACCESS_SECRET', config.get<string>('jwt.accessSecret')],
-    ['JWT_REFRESH_SECRET', config.get<string>('jwt.refreshSecret')],
-    ['INITIAL_ADMIN_SETUP_SECRET', config.get<string>('auth.initialAdminSetupSecret')],
-    ['TOKEN_ENCRYPTION_KEY', config.get<string>('security.tokenEncryptionKey')],
-    ['GOOGLE_CLIENT_ID', config.get<string>('google.clientId')],
-    ['GOOGLE_CLIENT_SECRET', config.get<string>('google.clientSecret')],
-  ];
-  for (const [name, value] of checks) {
-    if (!value || value.length < 32 || value.toLowerCase().includes('replace-with')) {
-      throw new Error(`Insecure ${name} configuration for production`);
-    }
-  }
-}
-
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   // Body parsing is registered explicitly below so the JSON transport limit is
   // configurable (`JSON_BODY_LIMIT`) instead of Express' 100 KB default.
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   const configService = app.get(ConfigService);
-  assertSecrets(configService);
+  logger.log(`Effective environment: ${configService.get<string>('nodeEnv')}`);
   assertMultipartCeiling(
     configService.get<number>('drive.maxUploadBytes', 26_214_400),
   );
