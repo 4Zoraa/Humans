@@ -34,7 +34,7 @@ set at minimum:
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `INITIAL_ADMIN_SETUP_SECRET`, `TOKEN_ENCRYPTION_KEY` | 32+ random bytes each; the app refuses to boot in production with placeholders |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client |
 | `GOOGLE_REDIRECT_URI` | `https://<domain>/api/v1/storage/google/callback` |
-| `COOKIE_SECURE` | `true` in production (the app refuses `false` in production) |
+| `COOKIE_SECURE` | Accepted true values: `true`, `1`, `yes`, `on` (trimmed, case-insensitive); accepted false values: `false`, `0`, `no`, `off`. Unset defaults to `true` in production and `false` elsewhere. In production, false-like, empty, whitespace-only, or unrecognized values abort startup. |
 | `COOKIE_SAME_SITE` | `lax` (default) |
 | `TRUST_PROXY` | `true` behind a proxy (Compose sets it) |
 | `JSON_BODY_LIMIT` | Default `2mb`; transport limit, not a storage limit |
