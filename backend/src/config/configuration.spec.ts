@@ -35,3 +35,94 @@ describe('configuration: JSON body limit', () => {
     expect(normalizeBodyLimit('-5mb')).toBe('2mb');
   });
 });
+
+describe('configuration: cookie secure flag', () => {
+  const ENV_KEYS = ['NODE_ENV', 'COOKIE_SECURE'] as const;
+  const original: Record<string, string | undefined> = {};
+  for (const key of ENV_KEYS) original[key] = process.env[key];
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
+    }
+  });
+
+  it('defaults to secure in production when COOKIE_SECURE is unset', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.COOKIE_SECURE;
+    expect(configuration().cookie.secure).toBe(true);
+  });
+
+  it('defaults to insecure outside production when COOKIE_SECURE is unset', () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.COOKIE_SECURE;
+    expect(configuration().cookie.secure).toBe(false);
+  });
+
+  it.each(['true', 'TRUE', ' true ', '1', 'yes', 'on'])(
+    'parses recognized true value %p',
+    (value) => {
+      process.env.NODE_ENV = 'development';
+      process.env.COOKIE_SECURE = value;
+      expect(configuration().cookie.secure).toBe(true);
+    },
+  );
+
+  it.each(['false', 'FALSE', '0', 'no', 'off'])('parses recognized false value %p', (value) => {
+    process.env.NODE_ENV = 'development';
+    process.env.COOKIE_SECURE = value;
+    expect(configuration().cookie.secure).toBe(false);
+  });
+
+  it.each(['', '   ', 'ture', 'flase', '2'])(
+    'falls back to the production default for unrecognized value %p',
+    (value) => {
+      process.env.NODE_ENV = 'production';
+      process.env.COOKIE_SECURE = value;
+      expect(configuration().cookie.secure).toBe(true);
+    },
+  );
+
+  it.each(['', '   ', 'ture', 'flase', '2'])(
+    'falls back to the non-production default for unrecognized value %p',
+    (value) => {
+      process.env.NODE_ENV = 'development';
+      process.env.COOKIE_SECURE = value;
+      expect(configuration().cookie.secure).toBe(false);
+    },
+  );
+});
+
+describe('configuration: unrelated boolean flags keep the existing parser', () => {
+  const ENV_KEYS = ['TRUST_PROXY', 'RETENTION_SCHEDULER_ENABLED'] as const;
+  const original: Record<string, string | undefined> = {};
+  for (const key of ENV_KEYS) original[key] = process.env[key];
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
+    }
+  });
+
+  it('TRUST_PROXY behavior is unchanged (exact truthy token, no trim)', () => {
+    process.env.TRUST_PROXY = ' true ';
+    expect(configuration().trustProxy).toBe(false);
+    process.env.TRUST_PROXY = 'true';
+    expect(configuration().trustProxy).toBe(true);
+  });
+
+  it('RETENTION_SCHEDULER_ENABLED behavior is unchanged', () => {
+    process.env.RETENTION_SCHEDULER_ENABLED = ' true ';
+    expect(configuration().retention.schedulerEnabled).toBe(false);
+    process.env.RETENTION_SCHEDULER_ENABLED = 'true';
+    expect(configuration().retention.schedulerEnabled).toBe(true);
+  });
+});

@@ -1,5 +1,10 @@
 import { Logger } from '@nestjs/common';
-import { resolveNodeEnv, SUPPORTED_NODE_ENVS, validateEnvironment } from './env.validation';
+import {
+  parseBooleanFlag,
+  resolveNodeEnv,
+  SUPPORTED_NODE_ENVS,
+  validateEnvironment,
+} from './env.validation';
 
 const productionEnv: Record<string, unknown> = {
   NODE_ENV: 'production',
@@ -52,6 +57,23 @@ describe('resolveNodeEnv', () => {
   it('defaults a missing value to development', () => {
     expect(resolveNodeEnv(undefined)).toBe('development');
   });
+});
+
+describe('parseBooleanFlag', () => {
+  it.each(['1', 'true', 'yes', 'on', ' TRUE ', 'Yes'])('parses %p as true', (value) => {
+    expect(parseBooleanFlag(value)).toBe(true);
+  });
+
+  it.each(['0', 'false', 'no', 'off', ' FALSE ', 'No'])('parses %p as false', (value) => {
+    expect(parseBooleanFlag(value)).toBe(false);
+  });
+
+  it.each([undefined, '', '   ', 'ture', 'flase', '2'])(
+    'returns undefined for unset or unrecognized value %p',
+    (value) => {
+      expect(parseBooleanFlag(value)).toBeUndefined();
+    },
+  );
 });
 
 describe('validateEnvironment', () => {
@@ -145,10 +167,33 @@ describe('validateEnvironment', () => {
     );
   });
 
-  it('rejects disabled COOKIE_SECURE in production', () => {
-    expect(() => validateEnvironment({ ...productionEnv, COOKIE_SECURE: 'false' })).toThrow(
-      'COOKIE_SECURE must not be disabled in production',
-    );
+  it.each(['false', 'FALSE', '0', 'no', 'off', ' false '])(
+    'rejects disabled COOKIE_SECURE value %p in production',
+    (value) => {
+      expect(() => validateEnvironment({ ...productionEnv, COOKIE_SECURE: value })).toThrow(
+        'COOKIE_SECURE must not be disabled in production',
+      );
+    },
+  );
+
+  it.each(['', '   ', 'ture', 'flase', '2'])(
+    'rejects unrecognized COOKIE_SECURE value %p in production',
+    (value) => {
+      expect(() => validateEnvironment({ ...productionEnv, COOKIE_SECURE: value })).toThrow(
+        'COOKIE_SECURE must be a recognized boolean value in production',
+      );
+    },
+  );
+
+  it.each(['true', 'TRUE', ' true ', '1', 'yes', 'on'])(
+    'accepts recognized COOKIE_SECURE value %p in production',
+    (value) => {
+      expect(() => validateEnvironment({ ...productionEnv, COOKIE_SECURE: value })).not.toThrow();
+    },
+  );
+
+  it('allows COOKIE_SECURE to be unset in production', () => {
+    expect(() => validateEnvironment(without('COOKIE_SECURE'))).not.toThrow();
   });
 
   it.each(SECRET_KEYS)('rejects a missing production %s', (key) => {

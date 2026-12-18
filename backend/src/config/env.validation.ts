@@ -26,6 +26,23 @@ export function resolveNodeEnv(raw: string | undefined): NodeEnv {
   return normalized;
 }
 
+const TRUE_BOOLEAN_FLAGS = ['1', 'true', 'yes', 'on'] as const;
+const FALSE_BOOLEAN_FLAGS = ['0', 'false', 'no', 'off'] as const;
+
+/**
+ * Parses a boolean-like environment flag (trimmed, case-insensitive).
+ *
+ * Returns `undefined` for unset or unrecognized values so callers can decide
+ * whether to fall back to a default or fail closed.
+ */
+export function parseBooleanFlag(raw: string | undefined): boolean | undefined {
+  if (raw === undefined) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if ((TRUE_BOOLEAN_FLAGS as readonly string[]).includes(normalized)) return true;
+  if ((FALSE_BOOLEAN_FLAGS as readonly string[]).includes(normalized)) return false;
+  return undefined;
+}
+
 function readString(env: Record<string, unknown>, key: string): string | undefined {
   const value = env[key];
   return typeof value === 'string' ? value : undefined;
@@ -34,7 +51,7 @@ function readString(env: Record<string, unknown>, key: string): string | undefin
 /**
  * Production assertions relocated from `main.ts` so they run during
  * ConfigModule initialization, before Nest instantiates providers such as
- * PrismaService. Checks and messages are unchanged.
+ * PrismaService. Error messages name the variable but never its value.
  */
 function assertProductionSecrets(env: Record<string, unknown>): void {
   const databaseUrl = readString(env, 'DATABASE_URL');
@@ -48,9 +65,14 @@ function assertProductionSecrets(env: Record<string, unknown>): void {
   if (!env.FRONTEND_URL) {
     throw new Error('FRONTEND_URL must be explicitly configured for production');
   }
-  const cookieSecure = String(env.COOKIE_SECURE ?? '').trim().toLowerCase();
-  if (['false', '0', 'no', 'off'].includes(cookieSecure)) {
+  const rawCookieSecure = env.COOKIE_SECURE;
+  const cookieSecure =
+    rawCookieSecure === undefined ? undefined : parseBooleanFlag(String(rawCookieSecure));
+  if (cookieSecure === false) {
     throw new Error('COOKIE_SECURE must not be disabled in production');
+  }
+  if (rawCookieSecure !== undefined && cookieSecure === undefined) {
+    throw new Error('COOKIE_SECURE must be a recognized boolean value in production');
   }
 
   const checks: Array<[string, string | undefined]> = [

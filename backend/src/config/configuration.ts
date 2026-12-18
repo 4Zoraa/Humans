@@ -2,7 +2,7 @@
   DEFAULT_ALLOWED_EXTENSIONS,
   DEFAULT_ALLOWED_MIME_TYPES,
 } from '../documents/upload-validator';
-import { resolveNodeEnv } from './env.validation';
+import { parseBooleanFlag, resolveNodeEnv } from './env.validation';
 
 export interface AppConfig {
   port: number;
@@ -134,7 +134,7 @@ export default (): AppConfig => {
       initialAdminSetupSecret: process.env.INITIAL_ADMIN_SETUP_SECRET,
     },
     cookie: {
-      secure: toBool(process.env.COOKIE_SECURE, nodeEnv === 'production'),
+      secure: parseBooleanFlag(process.env.COOKIE_SECURE) ?? (nodeEnv === 'production'),
       sameSite: toSameSite(process.env.COOKIE_SAME_SITE),
       domain: process.env.COOKIE_DOMAIN || undefined,
       csrfName: process.env.CSRF_COOKIE_NAME || 'humans_csrf',
