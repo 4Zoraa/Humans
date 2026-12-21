@@ -4,6 +4,7 @@ import {
   AccountStatus,
   LoginEventType,
   Prisma,
+  Session,
   User,
   UserRole,
 } from '@prisma/client';
@@ -281,6 +282,10 @@ export class AuthService {
 
     const now = new Date();
     if (session.revokedAt) {
+      const grace = await this.sessionService.resolveRefreshGrace(session, now);
+      if (grace) {
+        return this.issueGraceSession(session, grace, req);
+      }
       await this.sessionService.revokeFamily(session.tokenFamily, 'REUSE_DETECTED');
       throw AuthError.unauthorized('SESSION_REVOKED', 'Session is no longer valid');
     }
@@ -300,12 +305,17 @@ export class AuthService {
 
     const meta = this.loginHistory.fromRequest(req);
     const newRefreshToken = this.tokenService.generateRefreshToken();
-    const rotated = await this.sessionService.rotate({
+    const rotation = await this.sessionService.rotate({
       session,
       refreshToken: newRefreshToken,
       meta,
     });
 
+    if (rotation.status === 'grace') {
+      return this.issueGraceSession(session, rotation.session, req);
+    }
+
+    const rotated = rotation.session;
     const accessToken = await this.tokenService.signAccessToken(
       rotated.userId,
       session.user.role,
@@ -324,6 +334,29 @@ export class AuthService {
     });
 
     return { accessToken, csrfToken, user: this.safeUser(session.user) };
+  }
+
+  /**
+   * Access-token-only grace response for a refresh token that was rotated
+   * moments ago (multi-tab race). The successor session remains the single
+   * valid refresh lineage: no cookie is written and no session row changes.
+   */
+  private async issueGraceSession(
+    session: Session & { user: User },
+    successor: Session,
+    req: Request,
+  ): Promise<{ accessToken: string; csrfToken: string; user: SafeUser }> {
+    const accessToken = await this.tokenService.signAccessToken(
+      successor.userId,
+      session.user.role,
+      successor.id,
+    );
+    const csrfName = this.config.get<string>('cookie.csrfName', 'humans_csrf');
+    return {
+      accessToken,
+      csrfToken: req.cookies?.[csrfName] ?? '',
+      user: this.safeUser(session.user),
+    };
   }
 
   async logout(user: AuthUser, req: Request, res: Response) {
