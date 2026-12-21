@@ -1,10 +1,17 @@
 ﻿import { Injectable } from '@nestjs/common';
-import { Prisma, Session } from '@prisma/client';
+import { AccountStatus, Prisma, Session } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthError } from '../../common/auth-error';
 import { RequestMeta } from './login-history.service';
 import { TokenService } from './token.service';
+
+/** Access-token-only grace window after a refresh-token rotation. */
+export const REFRESH_GRACE_MS = 7_000;
+
+export type RotateResult =
+  | { status: 'rotated'; session: Session }
+  | { status: 'grace'; session: Session };
 
 export type RevokeReason =
   | 'LOGOUT'
@@ -47,11 +54,47 @@ export class SessionService {
     });
   }
 
+  /**
+   * Access-token-only grace for a refresh token that was already rotated.
+   *
+   * Returns the successor session when the rotation happened within
+   * REFRESH_GRACE_MS and the successor is still the single valid lineage,
+   * otherwise null. This never creates, updates or rotates sessions and never
+   * accepts the old refresh token as a replacement.
+   */
+  async resolveRefreshGrace(session: Session, now: Date = new Date()): Promise<Session | null> {
+    if (!session.revokedAt || session.revokedReason !== 'ROTATED' || !session.replacedByTokenId) {
+      return null;
+    }
+    if (now.getTime() - session.revokedAt.getTime() > REFRESH_GRACE_MS) {
+      return null;
+    }
+
+    const successor = await this.prisma.session.findUnique({
+      where: { id: session.replacedByTokenId },
+      include: { user: { select: { accountStatus: true, deletedAt: true } } },
+    });
+
+    if (
+      !successor ||
+      successor.revokedAt ||
+      successor.tokenFamily !== session.tokenFamily ||
+      successor.expiresAt <= now ||
+      successor.familyExpiresAt <= now ||
+      successor.user.accountStatus !== AccountStatus.ACTIVE ||
+      successor.user.deletedAt
+    ) {
+      return null;
+    }
+
+    return successor;
+  }
+
   async rotate(params: {
     session: Session;
     refreshToken: string;
     meta: RequestMeta;
-  }): Promise<Session> {
+  }): Promise<RotateResult> {
     const now = new Date();
     const ttlMs = this.tokenService.refreshTtlMs(params.session.rememberMe);
     const slidingExpiry = now.getTime() + ttlMs;
@@ -93,12 +136,23 @@ export class SessionService {
         return created;
       });
 
-      if (!rotated) {
-        await this.revokeFamily(params.session.tokenFamily, 'REUSE_DETECTED');
-        throw AuthError.unauthorized('SESSION_REVOKED', 'Session is no longer valid');
+      if (rotated) {
+        return { status: 'rotated', session: rotated };
       }
 
-      return rotated;
+      // Lost the atomic claim: another request rotated this token first.
+      // Re-read outside the transaction because under MySQL REPEATABLE READ
+      // the transaction snapshot may not include the winner's commit.
+      const current = await this.prisma.session.findUnique({
+        where: { id: params.session.id },
+      });
+      const grace = current ? await this.resolveRefreshGrace(current) : null;
+      if (grace) {
+        return { status: 'grace', session: grace };
+      }
+
+      await this.revokeFamily(params.session.tokenFamily, 'REUSE_DETECTED');
+      throw AuthError.unauthorized('SESSION_REVOKED', 'Session is no longer valid');
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         throw AuthError.unauthorized('SESSION_REVOKED', 'Session is no longer valid');

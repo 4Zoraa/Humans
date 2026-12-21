@@ -4,7 +4,7 @@ import * as cookieParser from 'cookie-parser';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
-import { LoginThrottleService } from '../src/auth/services';
+import { LoginThrottleService, TokenService } from '../src/auth/services';
 import { PrismaService } from '../src/prisma';
 import { resetDatabase } from './db-reset';
 
@@ -67,6 +67,24 @@ describe('Auth (Phase 3 e2e)', () => {
     return request(app.getHttpServer())
       .post('/api/v1/auth/login')
       .send({ username, password: passwordValue });
+  }
+
+  function refreshRequest(refreshToken: string, csrfToken: string) {
+    return request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', cookieHeader(refreshToken, csrfToken))
+      .set('X-CSRF-Token', csrfToken);
+  }
+
+  async function backdateRevokedSession(refreshToken: string, ageMs: number): Promise<void> {
+    const tokenService = app.get(TokenService);
+    const session = await prisma.session.findUnique({
+      where: { tokenHash: tokenService.hashToken(refreshToken) },
+    });
+    await prisma.session.update({
+      where: { id: session!.id },
+      data: { revokedAt: new Date(Date.now() - ageMs) },
+    });
   }
 
   it('registers a user', async () => {
@@ -227,56 +245,120 @@ describe('Auth (Phase 3 e2e)', () => {
     expect(second.body.accessToken).toBeDefined();
   });
 
-  it('rejects refresh token reuse and revokes the family', async () => {
+  it('grants access-only grace for a sequential replay within seven seconds', async () => {
     await register('alice').expect(201);
     const first = await login('alice').expect(200);
     const refresh1 = extractCookie(first, REFRESH_COOKIE)!;
     const csrf1 = extractCookie(first, CSRF_COOKIE)!;
 
-    const second = await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Cookie', cookieHeader(refresh1, csrf1))
-      .set('X-CSRF-Token', csrf1)
-      .expect(200);
+    const second = await refreshRequest(refresh1, csrf1).expect(200);
     const refresh2 = extractCookie(second, REFRESH_COOKIE)!;
     const csrf2 = extractCookie(second, CSRF_COOKIE)!;
 
-    const reuse = await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Cookie', cookieHeader(refresh1, csrf1))
-      .set('X-CSRF-Token', csrf1)
-      .expect(401);
-    expect(reuse.body.code).toBe('SESSION_REVOKED');
+    const grace = await refreshRequest(refresh1, csrf1).expect(200);
+    expect(setCookies(grace)).toHaveLength(0);
+    expect(grace.body.accessToken).toBeDefined();
 
     await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Cookie', cookieHeader(refresh2, csrf2))
-      .set('X-CSRF-Token', csrf2)
-      .expect(401);
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${grace.body.accessToken}`)
+      .expect(200);
+
+    await refreshRequest(refresh2, csrf2).expect(200);
   });
 
-  it('revokes the family on concurrent refresh replay', async () => {
+  it('revokes the family when a rotated token is replayed after the grace window', async () => {
+    await register('alice').expect(201);
+    const first = await login('alice').expect(200);
+    const refresh1 = extractCookie(first, REFRESH_COOKIE)!;
+    const csrf1 = extractCookie(first, CSRF_COOKIE)!;
+
+    const second = await refreshRequest(refresh1, csrf1).expect(200);
+    const refresh2 = extractCookie(second, REFRESH_COOKIE)!;
+    const csrf2 = extractCookie(second, CSRF_COOKIE)!;
+
+    await backdateRevokedSession(refresh1, 8_000);
+
+    const replay = await refreshRequest(refresh1, csrf1).expect(401);
+    expect(replay.body.code).toBe('SESSION_REVOKED');
+
+    await refreshRequest(refresh2, csrf2).expect(401);
+  });
+
+  it('grants access-only grace to the losing concurrent refresh', async () => {
     await register('alice').expect(201);
     const first = await login('alice').expect(200);
     const refresh = extractCookie(first, REFRESH_COOKIE)!;
     const csrf = extractCookie(first, CSRF_COOKIE)!;
 
-    const send = () =>
-      request(app.getHttpServer())
-        .post('/api/v1/auth/refresh')
-        .set('Cookie', cookieHeader(refresh, csrf))
-        .set('X-CSRF-Token', csrf);
+    const [a, b] = await Promise.all([
+      refreshRequest(refresh, csrf),
+      refreshRequest(refresh, csrf),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
 
-    const [a, b] = await Promise.all([send(), send()]);
-    expect([a.status, b.status].sort()).toEqual([200, 401]);
+    const withRefreshCookie = [a, b].filter((res) =>
+      setCookies(res).some((c) => c.startsWith(`${REFRESH_COOKIE}=`)),
+    );
+    expect(withRefreshCookie).toHaveLength(1);
+    const loser = withRefreshCookie[0] === a ? b : a;
+    expect(setCookies(loser)).toHaveLength(0);
 
-    const winner = a.status === 200 ? a : b;
-    const winnerRefresh = extractCookie(winner, REFRESH_COOKIE)!;
-    const winnerCsrf = extractCookie(winner, CSRF_COOKIE)!;
+    await refreshRequest(
+      extractCookie(withRefreshCookie[0], REFRESH_COOKIE)!,
+      extractCookie(withRefreshCookie[0], CSRF_COOKIE)!,
+    ).expect(200);
+  });
+
+  it('rejects grace when the successor was revoked after rotation', async () => {
+    await register('alice').expect(201);
+    const first = await login('alice').expect(200);
+    const refresh1 = extractCookie(first, REFRESH_COOKIE)!;
+    const csrf1 = extractCookie(first, CSRF_COOKIE)!;
+
+    const second = await refreshRequest(refresh1, csrf1).expect(200);
+
     await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .set('Cookie', cookieHeader(winnerRefresh, winnerCsrf))
-      .set('X-CSRF-Token', winnerCsrf)
+      .post('/api/v1/auth/logout-all')
+      .set('Authorization', `Bearer ${second.body.accessToken}`)
+      .expect(200);
+
+    const replay = await refreshRequest(refresh1, csrf1).expect(401);
+    expect(replay.body.code).toBe('SESSION_REVOKED');
+  });
+
+  it('does not grant grace for a logged-out session', async () => {
+    await register('alice').expect(201);
+    const first = await login('alice').expect(200);
+    const refresh = extractCookie(first, REFRESH_COOKIE)!;
+    const csrf = extractCookie(first, CSRF_COOKIE)!;
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Authorization', `Bearer ${first.body.accessToken}`)
+      .expect(200);
+
+    const replay = await refreshRequest(refresh, csrf).expect(401);
+    expect(replay.body.code).toBe('SESSION_REVOKED');
+  });
+
+  it('invalidates the grace access token once the successor rotates again', async () => {
+    await register('alice').expect(201);
+    const first = await login('alice').expect(200);
+    const refresh1 = extractCookie(first, REFRESH_COOKIE)!;
+    const csrf1 = extractCookie(first, CSRF_COOKIE)!;
+
+    const second = await refreshRequest(refresh1, csrf1).expect(200);
+    const grace = await refreshRequest(refresh1, csrf1).expect(200);
+
+    await refreshRequest(
+      extractCookie(second, REFRESH_COOKIE)!,
+      extractCookie(second, CSRF_COOKIE)!,
+    ).expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${grace.body.accessToken}`)
       .expect(401);
   });
 
