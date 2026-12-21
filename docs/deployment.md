@@ -88,6 +88,34 @@ drops the auth cookies.
 > Never publish the backend port while proxy trust is enabled: a directly
 > reachable backend would accept client-supplied `X-Forwarded-For` values.
 
+## Rate limiting
+
+Rate limiting is entirely in-process and has three independent layers:
+
+1. **Global request throttler** (`ThrottlerGuard`): `THROTTLE_LIMIT` requests per `THROTTLE_TTL_MS` (default 100 per 60 s), tracked **per route and per client IP**. Each route has its own counter, so this is not an aggregate API-wide budget.
+2. **Endpoint-specific overrides** (`@Throttle`): tighter limits for sensitive auth routes and attachment uploads (see the table below).
+3. **Login failure buckets** (`LoginThrottleService`): keyed by **IP + username**, allowing `LOGIN_THROTTLE_LIMIT` failures per `LOGIN_THROTTLE_TTL_MS` (default 5 per 60 s). In-flight attempts are reserved so concurrent requests cannot bypass the limit; a successful login clears the bucket. Memory is bounded by `LOGIN_THROTTLE_MAX_BUCKETS` (default 10 000), evicting the least recently used idle buckets.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `THROTTLE_TTL_MS` | `60000` | Global throttle window (ms) |
+| `THROTTLE_LIMIT` | `100` | Global requests per route per IP per window |
+| `LOGIN_THROTTLE_TTL_MS` | `60000` | Login failure window (ms) |
+| `LOGIN_THROTTLE_LIMIT` | `5` | Login failures per IP + username per window |
+| `LOGIN_THROTTLE_MAX_BUCKETS` | `10000` | Cap on in-memory login buckets |
+| `THROTTLE_AUTH_REGISTER_LIMIT` / `_TTL_MS` | `5` / `60000` | `POST /auth/register` |
+| `THROTTLE_AUTH_INITIAL_ADMIN_LIMIT` / `_TTL_MS` | `5` / `60000` | `POST /auth/initial-admin` |
+| `THROTTLE_AUTH_LOGIN_LIMIT` / `_TTL_MS` | `20` / `60000` | `POST /auth/login` (all requests) |
+| `THROTTLE_AUTH_REFRESH_LIMIT` / `_TTL_MS` | `60` / `60000` | `POST /auth/refresh` |
+| `THROTTLE_AUTH_RESET_LIMIT` / `_TTL_MS` | `5` / `60000` | `POST /auth/reset-password` |
+| `THROTTLE_UPLOAD_LIMIT` / `_TTL_MS` | `30` / `60000` | `POST /documents/:id/files` |
+
+Notes:
+
+- **No persistent account lockout exists.** `AccountStatus` has no locked state; failed logins are recorded in `login_history` and only throttled for the current time window.
+- **Single backend replica only.** All counters live in backend memory. Scaling the backend multiplies the effective limits per replica and splits login buckets; shared storage (e.g. Redis) is only justified once multi-replica deployment becomes a requirement.
+- **Client IP correctness depends on the one-proxy-hop rule above.** If `TRUST_PROXY` does not match the real hop count, every client shares one throttling bucket (or forwarded headers become spoofable).
+
 ## Upgrades
 
 ```bash

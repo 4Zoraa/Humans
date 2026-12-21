@@ -72,3 +72,12 @@ humans/
 
 ### Deferred
 - Google OAuth, Google Drive upload/download, and the authenticated frontend are not part of Phase 3.
+
+## 6. Rate Limiting Architecture (SEC-04)
+
+- **Global throttler**: `ThrottlerGuard` (registered as a global guard) applies `THROTTLE_LIMIT` requests per `THROTTLE_TTL_MS` (default 100 per 60 s) **per route and per client IP**, using the client address derived from `req.ip` and the one-proxy-hop `TRUST_PROXY` rule.
+- **Endpoint overrides**: `@Throttle` tightens auth routes (register, initial-admin, login, refresh, reset-password) and attachment upload; each value can be tuned with `THROTTLE_AUTH_*` / `THROTTLE_UPLOAD_*` environment variables.
+- **Login failure buckets**: `LoginThrottleService` keeps a fixed-window counter per `IP + username` (default 5 failures per 60 s), with pending reservations for in-flight attempts and a hard bucket cap (`LOGIN_THROTTLE_MAX_BUCKETS`, default 10 000) followed by LRU eviction.
+- **Storage**: in-memory only, inside the backend process (the library's default throttler storage plus a `Map` for login buckets). No external or distributed store is used.
+- **Limitations**: counters are per process, so the architecture assumes a single backend replica; throttler storage keys are retained for the process lifetime (slow memory growth); bucket eviction under extreme key churn can reset a counter; there is no persistent account lockout, only time-window throttling; and limits are per route, not an aggregate client budget.
+- **When to reconsider shared storage**: if the backend must run with more than one replica, if a global per-account lockout across source IPs becomes a requirement, or if in-process memory/consistency limits are observed in practice. Until then, in-memory throttling is the intended design.
