@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   parseBooleanFlag,
   resolveNodeEnv,
+  resolveTrustProxy,
   SUPPORTED_NODE_ENVS,
   validateEnvironment,
 } from './env.validation';
@@ -74,6 +75,24 @@ describe('parseBooleanFlag', () => {
       expect(parseBooleanFlag(value)).toBeUndefined();
     },
   );
+});
+
+describe('resolveTrustProxy', () => {
+  it.each(['1', 'true', 'yes', 'on', ' TRUE ', 'Yes'])('parses %p as true', (value) => {
+    expect(resolveTrustProxy(value)).toBe(true);
+  });
+
+  it.each(['0', 'false', 'no', 'off', ' FALSE ', 'No'])('parses %p as false', (value) => {
+    expect(resolveTrustProxy(value)).toBe(false);
+  });
+
+  it('defaults an unset value to false', () => {
+    expect(resolveTrustProxy(undefined)).toBe(false);
+  });
+
+  it.each(['', '   ', 'ture', '2'])('rejects the invalid value %p', (value) => {
+    expect(() => resolveTrustProxy(value)).toThrow(/Invalid TRUST_PROXY/);
+  });
 });
 
 describe('validateEnvironment', () => {
@@ -194,6 +213,31 @@ describe('validateEnvironment', () => {
 
   it('allows COOKIE_SECURE to be unset in production', () => {
     expect(() => validateEnvironment(without('COOKIE_SECURE'))).not.toThrow();
+  });
+
+  it.each(['true', 'false', '1', '0', 'yes', 'no', 'on', 'off', ' true '])(
+    'accepts recognized TRUST_PROXY value %p',
+    (value) => {
+      expect(() =>
+        validateEnvironment({ NODE_ENV: 'test', TRUST_PROXY: value }),
+      ).not.toThrow();
+    },
+  );
+
+  it.each(['', '   ', 'ture', '2'])('rejects invalid TRUST_PROXY value %p', (value) => {
+    expect(() => validateEnvironment({ NODE_ENV: 'test', TRUST_PROXY: value })).toThrow(
+      /Invalid TRUST_PROXY/,
+    );
+  });
+
+  it('rejects a non-string TRUST_PROXY', () => {
+    expect(() => validateEnvironment({ NODE_ENV: 'test', TRUST_PROXY: true })).toThrow(
+      /Invalid TRUST_PROXY/,
+    );
+  });
+
+  it('allows TRUST_PROXY to be unset', () => {
+    expect(() => validateEnvironment({ NODE_ENV: 'test' })).not.toThrow();
   });
 
   it.each(SECRET_KEYS)('rejects a missing production %s', (key) => {

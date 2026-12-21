@@ -114,7 +114,7 @@ export default (): AppConfig => {
     frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
     nodeEnv,
     appTimezone: process.env.APP_TIMEZONE || 'Asia/Jakarta',
-    trustProxy: toBool(process.env.TRUST_PROXY, false),
+    trustProxy: parseBooleanFlag(process.env.TRUST_PROXY) ?? false,
     database: {
       url: process.env.DATABASE_URL,
     },

@@ -156,7 +156,7 @@ cp .env.example .env
 | `LOGIN_THROTTLE_TTL_MS` | Login throttle window | `60000` |
 | `THROTTLE_LIMIT` | Global request limit per window | `100` |
 | `THROTTLE_TTL_MS` | Global throttle window | `60000` |
-| `TRUST_PROXY` | Express trust proxy setting | `1` behind a proxy, `false` locally |
+| `TRUST_PROXY` | Trust exactly one proxy hop when enabled. Accepts `true`, `false`, `1`, `0`, `yes`, `no`, `on`, `off` (trimmed, case-insensitive); unset means `false`; empty or unrecognized values abort startup | `1` behind a proxy (Compose sets `true`), `false` locally |
 | `GOOGLE_CLIENT_ID` | Placeholder for Google OAuth client ID (deferred) | *(Placeholder string)* |
 | `GOOGLE_CLIENT_SECRET` | Placeholder for Google OAuth client secret (deferred) | *(Placeholder string)* |
 | `GOOGLE_REDIRECT_URI` | Placeholder for Google OAuth redirect | `http://localhost:3000/api/v1/auth/google/callback` |
