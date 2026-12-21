@@ -76,6 +76,52 @@ describe('Auth (Phase 3 e2e)', () => {
     expect(res.body.passwordHash).toBeUndefined();
   });
 
+  it('persists USER role and ACTIVE status for registered accounts', async () => {
+    const res = await register('alice').expect(201);
+    expect(res.body.role).toBe('USER');
+    const stored = await prisma.user.findUnique({ where: { username: 'alice' } });
+    expect(stored).toMatchObject({ role: 'USER', accountStatus: 'ACTIVE' });
+  });
+
+  it('rejects role injection and creates no user', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({ username: 'mallory', password, confirmPassword: password, role: 'ADMIN' })
+      .expect(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(await prisma.user.findUnique({ where: { username: 'mallory' } })).toBeNull();
+    expect(await prisma.user.count({ where: { role: 'ADMIN' } })).toBe(0);
+  });
+
+  const unexpectedRegistrationFields: Array<[string, Record<string, unknown>]> = [
+    ['accountStatus', { accountStatus: 'DISABLED' }],
+    ['id', { id: '00000000-0000-0000-0000-000000000000' }],
+    ['deletedAt', { deletedAt: new Date().toISOString() }],
+  ];
+
+  it.each(unexpectedRegistrationFields)(
+    'rejects unexpected registration field %s',
+    async (field, extra) => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send({ username: `unexpected_${field}`, password, confirmPassword: password, ...extra })
+        .expect(400);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+      expect(await prisma.user.count()).toBe(0);
+    },
+  );
+
+  it('leaves existing accounts unchanged when registration is rejected', async () => {
+    const existing = await register('alice').expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({ username: 'alice', password, confirmPassword: password, role: 'ADMIN' })
+      .expect(400);
+    const stored = await prisma.user.findUnique({ where: { id: existing.body.id } });
+    expect(stored).toMatchObject({ username: 'alice', role: 'USER', accountStatus: 'ACTIVE' });
+    expect(await prisma.user.count()).toBe(1);
+  });
+
   it('rejects duplicate username', async () => {
     await register('alice').expect(201);
     const res = await register('alice').expect(409);
