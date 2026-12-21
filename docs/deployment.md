@@ -36,7 +36,7 @@ set at minimum:
 | `GOOGLE_REDIRECT_URI` | `https://<domain>/api/v1/storage/google/callback` |
 | `COOKIE_SECURE` | Accepted true values: `true`, `1`, `yes`, `on` (trimmed, case-insensitive); accepted false values: `false`, `0`, `no`, `off`. Unset defaults to `true` in production and `false` elsewhere. In production, false-like, empty, whitespace-only, or unrecognized values abort startup. |
 | `COOKIE_SAME_SITE` | `lax` (default) |
-| `TRUST_PROXY` | `true` behind a proxy (Compose sets it) |
+| `TRUST_PROXY` | Accepted values: `true`, `false`, `1`, `0`, `yes`, `no`, `on`, `off` (trimmed, case-insensitive). Unset defaults to `false`; empty, whitespace-only, or unrecognized values abort startup. When enabled, exactly one proxy hop is trusted. Compose sets `true` because nginx is the direct peer. |
 | `JSON_BODY_LIMIT` | Default `2mb`; transport limit, not a storage limit |
 | `DRIVE_MAX_UPLOAD_BYTES` | ≤ `client_max_body_size` in `deploy/nginx.conf` (32 MB) and ≤ 64 MiB hard ceiling |
 
@@ -80,6 +80,14 @@ Or use a cloud load balancer. Forward `Host`, `X-Forwarded-For` and
 `X-Forwarded-Proto`. `COOKIE_SECURE=true` requires HTTPS, otherwise the browser
 drops the auth cookies.
 
+> **One proxy hop only.** `TRUST_PROXY` trusts exactly one hop: the nginx
+> container directly in front of the backend. A TLS terminator or load balancer
+> in front of nginx is a second hop, and with one trusted hop every client
+> appears as the terminator's IP in throttling, login lockout, and audit logs.
+> Terminate TLS at nginx, or configure nginx `real_ip` for the terminator.
+> Never publish the backend port while proxy trust is enabled: a directly
+> reachable backend would accept client-supplied `X-Forwarded-For` values.
+
 ## Upgrades
 
 ```bash
@@ -117,4 +125,4 @@ Admin diagnostics: `GET /api/v1/admin/health` with an admin token.
 | `413` on uploads | Proxy `client_max_body_size` below the business limit |
 | Drive callback `reason=state` | Expired/replayed state, or `GOOGLE_REDIRECT_URI` mismatch |
 | Backend exits at boot in production | Placeholder/short secrets, or an empty/unsupported `NODE_ENV` (config validation aborts startup) |
-| All clients share one IP in throttling | `TRUST_PROXY` not enabled behind the proxy |
+| All clients share one IP in throttling | `TRUST_PROXY` not enabled behind the proxy, or more than one proxy hop (TLS terminator/LB) in front of nginx |

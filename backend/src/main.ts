@@ -12,6 +12,7 @@ import {
   urlencodedBodyParser,
 } from './common/http-body';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { applyProxyTrust } from './config/proxy-trust';
 import { assertMultipartCeiling } from './documents/upload-limits';
 
 async function bootstrap() {
@@ -28,10 +29,7 @@ async function bootstrap() {
   const port = configService.get<number>('port', 3000);
   const frontendUrl = configService.get<string>('frontendUrl', 'http://localhost:5173');
   const trustProxy = configService.get<boolean>('trustProxy', false);
-  if (trustProxy) {
-    const instance = app.getHttpAdapter().getInstance();
-    instance.set('trust proxy', 1);
-  }
+  applyProxyTrust(app.getHttpAdapter().getInstance(), trustProxy);
 
   app.setGlobalPrefix('api/v1');
   app.use(helmetModule.default());

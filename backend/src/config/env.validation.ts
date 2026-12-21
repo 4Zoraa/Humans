@@ -43,6 +43,25 @@ export function parseBooleanFlag(raw: string | undefined): boolean | undefined {
   return undefined;
 }
 
+const BOOLEAN_FLAGS_LIST = [...TRUE_BOOLEAN_FLAGS, ...FALSE_BOOLEAN_FLAGS].join(', ');
+
+/**
+ * Resolves TRUST_PROXY to a boolean.
+ *
+ * Unset means "do not trust forwarded headers" (the safe local default).
+ * Empty, whitespace-only or unrecognized values throw instead of silently
+ * disabling proxy trust, because that would collapse every client into the
+ * proxy's IP for throttling and login lockout.
+ */
+export function resolveTrustProxy(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  const parsed = parseBooleanFlag(raw);
+  if (parsed === undefined) {
+    throw new Error(`Invalid TRUST_PROXY. Supported values: ${BOOLEAN_FLAGS_LIST}.`);
+  }
+  return parsed;
+}
+
 function readString(env: Record<string, unknown>, key: string): string | undefined {
   const value = env[key];
   return typeof value === 'string' ? value : undefined;
@@ -111,6 +130,15 @@ export function validateEnvironment(env: Record<string, unknown>): Record<string
   }
 
   const nodeEnv = resolveNodeEnv(typeof rawNodeEnv === 'string' ? rawNodeEnv : undefined);
+
+  const rawTrustProxy = env.TRUST_PROXY;
+  if (rawTrustProxy !== undefined) {
+    if (typeof rawTrustProxy !== 'string') {
+      throw new Error(`Invalid TRUST_PROXY. Supported values: ${BOOLEAN_FLAGS_LIST}.`);
+    }
+    resolveTrustProxy(rawTrustProxy);
+  }
+
   if (nodeEnv === 'production') {
     assertProductionSecrets(env);
   }

@@ -97,7 +97,7 @@ describe('configuration: cookie secure flag', () => {
   );
 });
 
-describe('configuration: unrelated boolean flags keep the existing parser', () => {
+describe('configuration: boolean flag parsing', () => {
   const ENV_KEYS = ['TRUST_PROXY', 'RETENTION_SCHEDULER_ENABLED'] as const;
   const original: Record<string, string | undefined> = {};
   for (const key of ENV_KEYS) original[key] = process.env[key];
@@ -112,11 +112,15 @@ describe('configuration: unrelated boolean flags keep the existing parser', () =
     }
   });
 
-  it('TRUST_PROXY behavior is unchanged (exact truthy token, no trim)', () => {
+  it('TRUST_PROXY uses the strict trimmed parser and defaults to false', () => {
     process.env.TRUST_PROXY = ' true ';
-    expect(configuration().trustProxy).toBe(false);
-    process.env.TRUST_PROXY = 'true';
     expect(configuration().trustProxy).toBe(true);
+    process.env.TRUST_PROXY = 'YES';
+    expect(configuration().trustProxy).toBe(true);
+    process.env.TRUST_PROXY = 'off';
+    expect(configuration().trustProxy).toBe(false);
+    delete process.env.TRUST_PROXY;
+    expect(configuration().trustProxy).toBe(false);
   });
 
   it('RETENTION_SCHEDULER_ENABLED behavior is unchanged', () => {

@@ -2,6 +2,7 @@ describe('NODE_ENV startup validation (e2e)', () => {
   const ENV_KEYS = [
     'NODE_ENV',
     'COOKIE_SECURE',
+    'TRUST_PROXY',
     'GOOGLE_CLIENT_ID',
     'GOOGLE_CLIENT_SECRET',
   ] as const;
@@ -54,4 +55,14 @@ describe('NODE_ENV startup validation (e2e)', () => {
       process.env.GOOGLE_CLIENT_SECRET = 'production-google-client-secret-0123456789abcdef';
     }, /COOKIE_SECURE must be a recognized boolean value in production/);
   });
+
+  it.each(['', '   ', 'ture', '2'])(
+    'rejects an invalid TRUST_PROXY value %p before the application or Prisma initializes',
+    async (value) => {
+      await expectBootstrapRejection(() => {
+        process.env.NODE_ENV = 'test';
+        process.env.TRUST_PROXY = value;
+      }, /Invalid TRUST_PROXY/);
+    },
+  );
 });
