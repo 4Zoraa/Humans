@@ -354,10 +354,12 @@ describe('AuthService password mutation atomicity', () => {
     const { service, sessionService, fake } = createAuthService();
     const revokeSpy = jest.spyOn(sessionService, 'revokeAll');
 
-    await service.adminResetInitiate(authUser(), { userId: 'u2' }, req());
+    const result = await service.adminResetInitiate(authUser(), { userId: 'u2' }, req());
 
     const state = fake.getState();
     expect(state.resetTokens).toHaveLength(1);
+    expect(state.resetTokens[0].tokenHash).toBe(`hash:${result.resetToken}`);
+    expect(state.resetTokens[0].tokenHash).not.toBe(result.resetToken);
     expect(state.sessions.find((session) => session.id === 's-bob')!.revokedAt).not.toBeNull();
     expect(state.sessions.find((session) => session.id === 's-current')!.revokedAt).toBeNull();
     expect(revokeSpy).toHaveBeenCalledWith('u2', 'ADMIN_RESET', undefined, fake.getLastTx());

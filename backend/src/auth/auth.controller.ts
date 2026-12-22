@@ -2,6 +2,7 @@
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpStatus,
@@ -108,6 +109,8 @@ export class AuthController {
   }
 
   @Roles(UserRole.ADMIN)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @HttpCode(HttpStatus.OK)
   @Post('admin-reset-initiate')
   adminResetInitiate(
@@ -120,6 +123,8 @@ export class AuthController {
 
   @Public()
   @Throttle(authThrottle('RESET', 5, 60_000))
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @HttpCode(HttpStatus.OK)
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
