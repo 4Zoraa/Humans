@@ -51,8 +51,14 @@ function createFakePrisma(seed: Partial<FakeState> = {}) {
   const active = (): FakeState => working ?? committed;
 
   const user = {
-    findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
-      return active().users.find((item) => item.id === where.id) ?? null;
+    findUnique: jest.fn(async ({ where }: { where: { id?: string; username?: string } }) => {
+      return (
+        active().users.find(
+          (item) =>
+            (where.id === undefined || item.id === where.id) &&
+            (where.username === undefined || item.username === where.username),
+        ) ?? null
+      );
     }),
     updateMany: jest.fn(
       async ({
@@ -210,10 +216,17 @@ function createAuthService(seed: Partial<FakeState> = seedState()) {
   const fake = createFakePrisma(seed);
   const passwordService = {
     verify: jest.fn().mockResolvedValue(true),
+    verifyDummy: jest.fn().mockResolvedValue(undefined),
     hash: jest.fn().mockResolvedValue('hashed-new'),
   };
   const tokenService = { hashToken: jest.fn((token: string) => `hash:${token}`) };
   const config = { get: jest.fn().mockReturnValue(undefined) };
+  const loginThrottle = {
+    acquire: jest.fn(),
+    release: jest.fn(),
+    recordFailure: jest.fn(),
+    recordSuccess: jest.fn(),
+  };
   const loginHistory = {
     record: jest.fn().mockResolvedValue(undefined),
     fromRequest: jest.fn().mockReturnValue({}),
@@ -231,11 +244,11 @@ function createAuthService(seed: Partial<FakeState> = seedState()) {
     sessionService,
     {} as never,
     loginHistory as never,
-    {} as never,
+    loginThrottle as never,
     audit as never,
   );
 
-  return { service, sessionService, fake, loginHistory, audit };
+  return { service, sessionService, fake, loginHistory, audit, passwordService, loginThrottle };
 }
 
 function authUser(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -254,7 +267,18 @@ function req(): Request {
 
 describe('AuthService password mutation atomicity', () => {
   it('changes the password and revokes the other sessions in one transaction', async () => {
-    const { service, sessionService, fake } = createAuthService();
+    const seed = seedState();
+    seed.resetTokens = [
+      {
+        id: 't-pending',
+        userId: 'u1',
+        tokenHash: 'hash:pending-reset',
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        createdById: 'u2',
+      },
+    ];
+    const { service, sessionService, fake } = createAuthService(seed);
     const revokeSpy = jest.spyOn(sessionService, 'revokeAll');
 
     await service.changePassword(
@@ -275,11 +299,23 @@ describe('AuthService password mutation atomicity', () => {
     expect(state.sessions.find((session) => session.id === 's-other')!.revokedAt).not.toBeNull();
     expect(state.sessions.find((session) => session.id === 's-current')!.revokedAt).toBeNull();
     expect(state.sessions.find((session) => session.id === 's-bob')!.revokedAt).toBeNull();
+    expect(state.resetTokens[0].usedAt).not.toBeNull();
     expect(revokeSpy).toHaveBeenCalledWith('u1', 'PASSWORD_CHANGED', 's-current', fake.getLastTx());
   });
 
   it('rolls the password update back when session revocation fails', async () => {
-    const { service, fake } = createAuthService();
+    const seed = seedState();
+    seed.resetTokens = [
+      {
+        id: 't-pending',
+        userId: 'u1',
+        tokenHash: 'hash:pending-reset',
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        createdById: 'u2',
+      },
+    ];
+    const { service, fake } = createAuthService(seed);
     fake.setSessionRevokeError(new Error('revocation failed'));
 
     await expect(
@@ -297,6 +333,7 @@ describe('AuthService password mutation atomicity', () => {
     const state = fake.getState();
     expect(state.users.find((user) => user.id === 'u1')!.passwordHash).toBe('alice-hash');
     expect(state.sessions.every((session) => session.revokedAt === null)).toBe(true);
+    expect(state.resetTokens[0].usedAt).toBeNull();
   });
 
   it('returns a conflict and revokes nothing when the conditional update loses', async () => {
@@ -427,5 +464,99 @@ describe('AuthService password mutation atomicity', () => {
       revokedReason: 'ADMIN_RESET',
     });
     expect(state.sessions.find((session) => session.id === 's-current')!.revokedAt).toBeNull();
+  });
+
+  it.each<[string, Partial<FakeUser>]>([
+    ['disabled', { accountStatus: AccountStatus.DISABLED }],
+    ['deleted', { accountStatus: AccountStatus.DELETED, deletedAt: new Date() }],
+    ['promoted to ADMIN', { role: UserRole.ADMIN }],
+  ])('rejects reset completion when the target is %s', async (_label, overrides) => {
+    const seed = seedState();
+    seed.users = seedState().users!.map((user) =>
+      user.id === 'u2' ? { ...user, ...overrides } : user,
+    );
+    seed.resetTokens = [
+      {
+        id: 't1',
+        userId: 'u2',
+        tokenHash: 'hash:reset-token',
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        createdById: 'u1',
+      },
+    ];
+    const { service, fake } = createAuthService(seed);
+
+    let error: HttpException | undefined;
+    try {
+      await service.resetPassword(
+        {
+          token: 'reset-token',
+          newPassword: 'new-password',
+          confirmNewPassword: 'new-password',
+        },
+        req(),
+      );
+    } catch (caught) {
+      error = caught as HttpException;
+    }
+
+    expect(error?.getStatus()).toBe(400);
+    expect(error?.getResponse()).toMatchObject({ code: 'INVALID_RESET_TOKEN' });
+    const state = fake.getState();
+    expect(state.users.find((user) => user.id === 'u2')!.passwordHash).toBe('bob-hash');
+    expect(state.resetTokens[0].usedAt).toBeNull();
+  });
+});
+
+describe('AuthService login timing consistency', () => {
+  async function captureLoginError(
+    service: AuthService,
+    username: string,
+  ): Promise<HttpException> {
+    try {
+      await service.login({ username, password: 'wrong-password' }, req(), {} as never);
+    } catch (caught) {
+      return caught as HttpException;
+    }
+    throw new Error('login unexpectedly succeeded');
+  }
+
+  it('runs dummy verification for unknown accounts', async () => {
+    const { service, passwordService } = createAuthService();
+
+    const error = await captureLoginError(service, 'nobody');
+
+    expect(error.getResponse()).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(passwordService.verifyDummy).toHaveBeenCalledTimes(1);
+    expect(passwordService.verify).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<FakeUser>]>([
+    ['disabled', { accountStatus: AccountStatus.DISABLED }],
+    ['deleted', { accountStatus: AccountStatus.DELETED, deletedAt: new Date() }],
+  ])('runs dummy verification for %s accounts', async (_label, overrides) => {
+    const seed = seedState();
+    seed.users = seedState().users!.map((user) =>
+      user.id === 'u2' ? { ...user, ...overrides } : user,
+    );
+    const { service, passwordService } = createAuthService(seed);
+
+    const error = await captureLoginError(service, 'bob');
+
+    expect(error.getResponse()).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(passwordService.verifyDummy).toHaveBeenCalledTimes(1);
+    expect(passwordService.verify).not.toHaveBeenCalled();
+  });
+
+  it('keeps the active-account path unchanged', async () => {
+    const { service, passwordService } = createAuthService();
+    passwordService.verify.mockResolvedValueOnce(false);
+
+    const error = await captureLoginError(service, 'alice');
+
+    expect(error.getResponse()).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(passwordService.verify).toHaveBeenCalledTimes(1);
+    expect(passwordService.verifyDummy).not.toHaveBeenCalled();
   });
 });

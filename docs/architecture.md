@@ -54,7 +54,8 @@ humans/
 - **Access token**: short-lived JWT (`15m` default) containing `sub`, `role`, `sid`, `jti`, `iss`, and `aud`.
 - **Refresh token**: opaque 48-byte base64url value. Only its SHA-256 hash is stored in `sessions.token_hash`.
 - **Session family**: every refresh chain shares `token_family` and an absolute `family_expires_at` cap.
-- **Rotation**: each refresh revokes the consumed session and creates a successor in the same family. Reuse of a revoked token revokes the entire family.
+- **Rotation**: each refresh revokes the consumed session and creates a successor in the same family. Reuse of a revoked token revokes the entire family, except inside the bounded grace window below.
+- **7-second grace (SEC-06)**: when a refresh token was revoked as `ROTATED` less than 7 seconds ago, its successor exists in the same family, is unrevoked and unexpired, and the user is still active, the request is answered with an access token for the successor session only. No refresh cookie is written, no session row is created or rotated, and the family is **not** revoked. This covers multi-tab refresh races. It is distinct from ordinary reuse detection: once the window closes (or any successor condition fails), reuse revokes the family with `REUSE_DETECTED`.
 - **Cookies**: refresh token is `HttpOnly` and scoped to `/api/v1/auth`; CSRF token is readable by the client. Refresh requires a matching `X-CSRF-Token` header (double-submit).
 
 ### Bootstrap & Password Flows
