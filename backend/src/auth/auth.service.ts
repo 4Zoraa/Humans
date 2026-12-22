@@ -402,12 +402,21 @@ export class AuthService {
     }
 
     const passwordHash = await this.passwordService.hash(dto.newPassword);
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash },
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({
+        where: { id: user.id, passwordHash: dbUser.passwordHash },
+        data: { passwordHash },
+      });
+      if (updated.count === 0) {
+        throw AuthError.conflict(
+          'PASSWORD_CHANGED_CONCURRENTLY',
+          'Password was changed by another request. Please sign in again.',
+        );
+      }
+
+      await this.sessionService.revokeAll(user.id, 'PASSWORD_CHANGED', user.sessionId, tx);
     });
 
-    await this.sessionService.revokeAll(user.id, 'PASSWORD_CHANGED', user.sessionId);
     await this.loginHistory.record({
       userId: user.id,
       attemptedUsername: user.username,
@@ -445,22 +454,22 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
     const now = new Date();
 
-    await this.prisma.$transaction([
-      this.prisma.passwordResetToken.updateMany({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.updateMany({
         where: { userId: target.id, usedAt: null },
         data: { usedAt: now },
-      }),
-      this.prisma.passwordResetToken.create({
+      });
+      await tx.passwordResetToken.create({
         data: {
           userId: target.id,
           tokenHash,
           expiresAt,
           createdById: admin.id,
         },
-      }),
-    ]);
+      });
+      await this.sessionService.revokeAll(target.id, 'ADMIN_RESET', undefined, tx);
+    });
 
-    await this.sessionService.revokeAll(target.id, 'ADMIN_RESET');
     await this.loginHistory.record({
       userId: target.id,
       attemptedUsername: target.username,
@@ -517,6 +526,8 @@ export class AuthService {
         data: { usedAt: now },
       });
 
+      await this.sessionService.revokeAll(reset.userId, 'ADMIN_RESET', undefined, tx);
+
       return true;
     });
 
@@ -524,7 +535,6 @@ export class AuthService {
       throw AuthError.badRequest('INVALID_RESET_TOKEN', 'Reset token is invalid or expired');
     }
 
-    await this.sessionService.revokeAll(reset.userId, 'ADMIN_RESET');
     await this.loginHistory.record({
       userId: reset.userId,
       attemptedUsername: reset.user.username,

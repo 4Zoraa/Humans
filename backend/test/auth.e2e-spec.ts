@@ -410,8 +410,10 @@ describe('Auth (Phase 3 e2e)', () => {
 
   it('changes password and revokes other sessions', async () => {
     await register('alice').expect(201);
+    await register('bob').expect(201);
     const first = await login('alice').expect(200);
     const second = await login('alice').expect(200);
+    const bob = await login('bob').expect(200);
 
     await request(app.getHttpServer())
       .post('/api/v1/auth/change-password')
@@ -420,13 +422,52 @@ describe('Auth (Phase 3 e2e)', () => {
       .expect(200);
 
     await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${second.body.accessToken}`)
+      .expect(401);
+
+    await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', cookieHeader(extractCookie(second, REFRESH_COOKIE)!, extractCookie(second, CSRF_COOKIE)!))
       .set('X-CSRF-Token', extractCookie(second, CSRF_COOKIE)!)
       .expect(401);
 
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${first.body.accessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${bob.body.accessToken}`)
+      .expect(200);
+
     await login('alice', password).expect(401);
     await login('alice', newPassword).expect(200);
+  });
+
+  it('does not grant grace after the successor is revoked by a password change', async () => {
+    await register('alice').expect(201);
+    const actor = await login('alice').expect(200);
+    const first = await login('alice').expect(200);
+    const refresh1 = extractCookie(first, REFRESH_COOKIE)!;
+    const csrf1 = extractCookie(first, CSRF_COOKIE)!;
+
+    const second = await refreshRequest(refresh1, csrf1).expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${actor.body.accessToken}`)
+      .send({ currentPassword: password, newPassword, confirmNewPassword: newPassword })
+      .expect(200);
+
+    const replay = await refreshRequest(refresh1, csrf1).expect(401);
+    expect(replay.body.code).toBe('SESSION_REVOKED');
+
+    await refreshRequest(
+      extractCookie(second, REFRESH_COOKIE)!,
+      extractCookie(second, CSRF_COOKIE)!,
+    ).expect(401);
   });
 
   it('supports admin-initiated single-use password reset', async () => {
@@ -459,6 +500,22 @@ describe('Auth (Phase 3 e2e)', () => {
       confirmNewPassword: 'ResetPassword123',
     };
     await request(app.getHttpServer()).post('/api/v1/auth/reset-password').send(resetBody).expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${userLogin.body.accessToken}`)
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', cookieHeader(extractCookie(userLogin, REFRESH_COOKIE)!, extractCookie(userLogin, CSRF_COOKIE)!))
+      .set('X-CSRF-Token', extractCookie(userLogin, CSRF_COOKIE)!)
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+      .expect(200);
 
     const replay = await request(app.getHttpServer())
       .post('/api/v1/auth/reset-password')
