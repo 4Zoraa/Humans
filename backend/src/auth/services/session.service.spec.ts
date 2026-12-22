@@ -1,4 +1,4 @@
-import { AccountStatus, Session } from '@prisma/client';
+import { AccountStatus, Prisma, Session } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SessionService, REFRESH_GRACE_MS } from './session.service';
 import { TokenService } from './token.service';
@@ -186,5 +186,41 @@ describe('SessionService.resolveRefreshGrace', () => {
     expect(prisma.session.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.session.create).not.toHaveBeenCalled();
     expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionService.revokeAll', () => {
+  it('uses the supplied transaction client', async () => {
+    const { service, prisma } = createService();
+    const tx = {
+      session: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+    };
+
+    const count = await service.revokeAll(
+      'user-1',
+      'PASSWORD_CHANGED',
+      'keep-session',
+      tx as unknown as Prisma.TransactionClient,
+    );
+
+    expect(count).toBe(2);
+    expect(tx.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revokedAt: null, id: { not: 'keep-session' } },
+      data: { revokedAt: expect.any(Date), revokedReason: 'PASSWORD_CHANGED' },
+    });
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('defaults to the injected Prisma client', async () => {
+    const { service, prisma } = createService();
+    prisma.session.updateMany.mockResolvedValue({ count: 1 });
+
+    const count = await service.revokeAll('user-1', 'ADMIN_RESET');
+
+    expect(count).toBe(1);
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date), revokedReason: 'ADMIN_RESET' },
+    });
   });
 });

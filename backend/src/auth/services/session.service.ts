@@ -168,8 +168,13 @@ export class SessionService {
     });
   }
 
-  async revokeAll(userId: string, reason: RevokeReason, exceptSessionId?: string): Promise<number> {
-    const result = await this.prisma.session.updateMany({
+  async revokeAll(
+    userId: string,
+    reason: RevokeReason,
+    exceptSessionId?: string,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
+    const result = await tx.session.updateMany({
       where: {
         userId,
         revokedAt: null,
