@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { UserRole } from '@prisma/client';
 import * as cookieParser from 'cookie-parser';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -491,15 +492,41 @@ describe('Auth (Phase 3 e2e)', () => {
       .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
       .send({ userId: target.body.id })
       .expect(200);
+    expect(initiated.headers['cache-control']).toBe('no-store');
+    expect(initiated.headers['pragma']).toBe('no-cache');
     const resetToken = initiated.body.resetToken as string;
     expect(resetToken).toBeDefined();
+
+    const storedToken = await prisma.passwordResetToken.findFirst({
+      where: { userId: target.body.id },
+    });
+    expect(storedToken!.tokenHash).toBe(app.get(TokenService).hashToken(resetToken));
+    expect(storedToken!.tokenHash).not.toBe(resetToken);
+    expect(JSON.stringify(storedToken)).not.toContain(resetToken);
+
+    const auditEntries = await prisma.activityLog.findMany({
+      where: { action: 'ADMIN_PASSWORD_RESET_INITIATED' },
+    });
+    expect(auditEntries.length).toBeGreaterThan(0);
+    expect(JSON.stringify(auditEntries)).not.toContain(resetToken);
+
+    const loginHistory = await prisma.loginHistory.findMany({
+      where: { userId: target.body.id },
+    });
+    expect(loginHistory.length).toBeGreaterThan(0);
+    expect(JSON.stringify(loginHistory)).not.toContain(resetToken);
 
     const resetBody = {
       token: resetToken,
       newPassword: 'ResetPassword123',
       confirmNewPassword: 'ResetPassword123',
     };
-    await request(app.getHttpServer()).post('/api/v1/auth/reset-password').send(resetBody).expect(200);
+    const completed = await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password')
+      .send(resetBody)
+      .expect(200);
+    expect(completed.headers['cache-control']).toBe('no-store');
+    expect(completed.headers['pragma']).toBe('no-cache');
 
     await request(app.getHttpServer())
       .get('/api/v1/auth/me')
@@ -522,9 +549,90 @@ describe('Auth (Phase 3 e2e)', () => {
       .send(resetBody)
       .expect(400);
     expect(replay.body.code).toBe('INVALID_RESET_TOKEN');
+    expect(JSON.stringify(replay.body)).not.toContain(resetToken);
 
     await login('target', 'TargetPassword123').expect(401);
     await login('target', 'ResetPassword123').expect(200);
+  });
+
+  it('blocks self and peer-admin password resets', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/initial-admin')
+      .set('X-Initial-Admin-Secret', process.env.INITIAL_ADMIN_SETUP_SECRET!)
+      .send({ username: 'admin', password: 'AdminPassword123', confirmPassword: 'AdminPassword123' })
+      .expect(201);
+    const admin = await prisma.user.findUnique({ where: { username: 'admin' } });
+    const adminLogin = await login('admin', 'AdminPassword123').expect(200);
+    const peer = await register('peer', 'PeerPassword123').expect(201);
+    await prisma.user.update({ where: { id: peer.body.id }, data: { role: UserRole.ADMIN } });
+
+    const selfReset = await request(app.getHttpServer())
+      .post('/api/v1/auth/admin-reset-initiate')
+      .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+      .send({ userId: admin!.id })
+      .expect(403);
+    expect(selfReset.body.code).toBe('CANNOT_MODIFY_SELF');
+
+    const peerReset = await request(app.getHttpServer())
+      .post('/api/v1/auth/admin-reset-initiate')
+      .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+      .send({ userId: peer.body.id })
+      .expect(403);
+    expect(peerReset.body.code).toBe('FORBIDDEN');
+    expect(await prisma.passwordResetToken.count()).toBe(0);
+  });
+
+  it('invalidates prior reset tokens on re-issue and rejects expired tokens', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/initial-admin')
+      .set('X-Initial-Admin-Secret', process.env.INITIAL_ADMIN_SETUP_SECRET!)
+      .send({ username: 'admin', password: 'AdminPassword123', confirmPassword: 'AdminPassword123' })
+      .expect(201);
+    const target = await register('target', 'TargetPassword123').expect(201);
+    const adminLogin = await login('admin', 'AdminPassword123').expect(200);
+    const tokenService = app.get(TokenService);
+    const initiate = () =>
+      request(app.getHttpServer())
+        .post('/api/v1/auth/admin-reset-initiate')
+        .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+        .send({ userId: target.body.id })
+        .expect(200);
+
+    const first = await initiate();
+    const second = await initiate();
+
+    const rows = await prisma.passwordResetToken.findMany({ where: { userId: target.body.id } });
+    const firstRow = rows.find((row) => row.tokenHash === tokenService.hashToken(first.body.resetToken));
+    const secondRow = rows.find((row) => row.tokenHash === tokenService.hashToken(second.body.resetToken));
+    expect(firstRow!.usedAt).not.toBeNull();
+    expect(secondRow!.usedAt).toBeNull();
+
+    const stale = await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password')
+      .send({
+        token: first.body.resetToken,
+        newPassword: 'ResetPassword123',
+        confirmNewPassword: 'ResetPassword123',
+      })
+      .expect(400);
+    expect(stale.body.code).toBe('INVALID_RESET_TOKEN');
+    expect(JSON.stringify(stale.body)).not.toContain(first.body.resetToken);
+
+    const third = await initiate();
+    await prisma.passwordResetToken.updateMany({
+      where: { userId: target.body.id, usedAt: null },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const expired = await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password')
+      .send({
+        token: third.body.resetToken,
+        newPassword: 'ResetPassword123',
+        confirmNewPassword: 'ResetPassword123',
+      })
+      .expect(400);
+    expect(expired.body.code).toBe('INVALID_RESET_TOKEN');
+    expect(JSON.stringify(expired.body)).not.toContain(third.body.resetToken);
   });
 
   it('throttles repeated failed logins', async () => {
