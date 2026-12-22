@@ -536,6 +536,44 @@ describe('Authorization and resource ownership (Phase 4 e2e)', () => {
     expect(activity.body.total).toBe(1);
   });
 
+  it('prevents administrators from disabling or deleting peer administrators', async () => {
+    const admin = await createUser('admin', UserRole.ADMIN);
+    const peer = await createUser('peer-admin', UserRole.ADMIN);
+    const regular = await createUser('regular');
+
+    const peerSessions = await prisma.session.count({
+      where: { userId: peer.id, revokedAt: null },
+    });
+    expect(peerSessions).toBeGreaterThan(0);
+
+    const disablePeer = await patch(`/admin/users/${peer.id}/status`, admin.token, {
+      status: AccountStatus.DISABLED,
+    }).expect(403);
+    expect(disablePeer.body.code).toBe('FORBIDDEN');
+    expect((await prisma.user.findUnique({ where: { id: peer.id } }))!.accountStatus).toBe(
+      AccountStatus.ACTIVE,
+    );
+    expect(
+      await prisma.session.count({ where: { userId: peer.id, revokedAt: null } }),
+    ).toBe(peerSessions);
+    await get('/users/me', peer.token).expect(200);
+
+    const deletePeer = await del(`/admin/users/${peer.id}`, admin.token).expect(403);
+    expect(deletePeer.body.code).toBe('FORBIDDEN');
+    const peerAfter = await prisma.user.findUnique({ where: { id: peer.id } });
+    expect(peerAfter!.accountStatus).toBe(AccountStatus.ACTIVE);
+    expect(peerAfter!.deletedAt).toBeNull();
+    await get('/users/me', peer.token).expect(200);
+
+    await patch(`/admin/users/${regular.id}/status`, admin.token, {
+      status: AccountStatus.DISABLED,
+    }).expect(200);
+    await del(`/admin/users/${regular.id}`, admin.token).expect(200);
+    expect((await prisma.user.findUnique({ where: { id: regular.id } }))!.accountStatus).toBe(
+      AccountStatus.DELETED,
+    );
+  });
+
   it('soft-deletes accounts and retains document content for the retention window', async () => {
     const f = await createFixtures();
     const bobDocument = await prisma.document.create({

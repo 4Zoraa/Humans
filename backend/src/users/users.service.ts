@@ -253,6 +253,15 @@ export class UsersService {
             );
           }
         }
+        if (
+          dto.status === AccountStatus.DISABLED &&
+          target.role === UserRole.ADMIN
+        ) {
+          throw AuthError.forbidden(
+            'FORBIDDEN',
+            'Administrator accounts cannot be disabled by another administrator',
+          );
+        }
         return tx.user.update({
           where: { id: target.id },
           data: { accountStatus: dto.status },
@@ -319,6 +328,12 @@ export class UsersService {
               'At least one active administrator must remain',
             );
           }
+        }
+        if (target.role === UserRole.ADMIN) {
+          throw AuthError.forbidden(
+            'FORBIDDEN',
+            'Administrator accounts cannot be deleted by another administrator',
+          );
         }
 
         const now = new Date();

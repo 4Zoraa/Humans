@@ -201,7 +201,7 @@ All routes use the `/api/v1` prefix.
 Security notes:
 - Passwords are hashed with Argon2id.
 - Access tokens are short-lived JWTs (`15m` default).
-- Refresh tokens are opaque, stored only as SHA-256 hashes, rotated on every use, and grouped into session families. Reuse revokes the whole family.
+- Refresh tokens are opaque, stored only as SHA-256 hashes, rotated on every use, and grouped into session families. Reuse of a revoked token revokes the whole family, with one bounded exception: a 7-second multi-tab grace window. If the token was revoked by rotation less than 7 seconds ago and its successor session is still healthy, the request receives an access token only (no new refresh cookie, no rotation, no family revocation). Outside that window, reuse is treated as theft and revokes the family.
 - Refresh cookie is `HttpOnly`, `SameSite=Lax` by default, scoped to `/api/v1/auth`. CSRF uses a double-submit cookie plus `X-CSRF-Token`.
 - Login errors are intentionally generic (`INVALID_CREDENTIALS`) to avoid account enumeration.
 - Google Drive integration and OAuth remain deferred to a later phase.

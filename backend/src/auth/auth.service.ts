@@ -212,6 +212,9 @@ export class AuthService {
       }
 
       if (user.accountStatus !== AccountStatus.ACTIVE || user.deletedAt) {
+        // Equalize timing with the unknown-username path so the response does
+        // not disclose that the account exists but is disabled/deleted.
+        await this.passwordService.verifyDummy(dto.password);
         await this.recordFailure(user.id, username, meta);
         throw AuthError.unauthorized('INVALID_CREDENTIALS', 'Invalid username or password');
       }
@@ -403,6 +406,7 @@ export class AuthService {
 
     const passwordHash = await this.passwordService.hash(dto.newPassword);
     await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
       const updated = await tx.user.updateMany({
         where: { id: user.id, passwordHash: dbUser.passwordHash },
         data: { passwordHash },
@@ -413,6 +417,13 @@ export class AuthService {
           'Password was changed by another request. Please sign in again.',
         );
       }
+
+      // A password change invalidates any outstanding admin-issued reset
+      // tokens for this account.
+      await tx.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
 
       await this.sessionService.revokeAll(user.id, 'PASSWORD_CHANGED', user.sessionId, tx);
     });
@@ -514,6 +525,18 @@ export class AuthService {
       });
       if (claimed.count === 0) {
         return false;
+      }
+
+      // Re-check the target inside the transaction: the account may have been
+      // disabled, deleted, or promoted to ADMIN after the token was issued.
+      const target = await tx.user.findUnique({ where: { id: reset.userId } });
+      if (
+        !target ||
+        target.accountStatus !== AccountStatus.ACTIVE ||
+        target.deletedAt ||
+        target.role === UserRole.ADMIN
+      ) {
+        throw AuthError.badRequest('INVALID_RESET_TOKEN', 'Reset token is invalid or expired');
       }
 
       await tx.user.update({

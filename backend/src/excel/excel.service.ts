@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { AuthError } from '../common/auth-error';
+import { assertSafeXlsxArchive } from './xlsx-archive-guard';
 
 export type ImportField =
   | 'documentType'
@@ -154,6 +155,9 @@ export class ExcelService {
   }
 
   async parseDocumentWorkbook(buffer: Buffer): Promise<ImportParseResult> {
+    // Bound the archive before ExcelJS expands every worksheet in memory.
+    assertSafeXlsxArchive(buffer);
+
     const workbook = new ExcelJS.Workbook();
     try {
       await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
